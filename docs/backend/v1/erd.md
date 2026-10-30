@@ -94,7 +94,7 @@ erDiagram
 | Table                 | Index / Constraint Name         | Type              | Column(s)                    | Condition / Details                      | Purpose                                                        |
 | :-------------------- | :------------------------------ | :---------------- | :--------------------------- | :--------------------------------------- | :------------------------------------------------------------- |
 | **`users`**           | `pk_users`                      | Primary Key       | `id`                         | B-tree                                   | Unique identity identifier                                     |
-|                       | `uq_users_email`                | Unique Constraint | `email`                      | B-tree, Lowercased                       | Prevents duplicate user registrations                          |
+|                       | `uq_users_email`                | Unique Constraint | `email`                      | B-tree                                   | Prevents duplicate user registrations                          |
 |                       | `idx_users_google_sub`          | Unique Index      | `google_sub`                 | Partial: `WHERE google_sub IS NOT NULL`  | Fast Google OAuth login & duplicate Google account prevention  |
 | **`user_profiles`**   | `pk_user_profiles`              | Primary Key & FK  | `user_id`                    | References `users(id)` ON DELETE CASCADE | Enforces strict 1:1 relationship with `users`                  |
 | **`devices`**         | `pk_devices`                    | Primary Key       | `id`                         | B-tree                                   | Unique device record identifier                                |
