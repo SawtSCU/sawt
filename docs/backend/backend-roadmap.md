@@ -1,18 +1,19 @@
-# Sawt – Backend Plan
+﻿# Sawt – Backend Plan
 
 ## Phase 1 – Accounts, Auth & Onboarding (`V1`)
 
 **Goal:** Stand up the Spring Boot API + PostgreSQL foundation, create the root `users` entity that all later tables reference, and unblock the Mobile team's Signup → Phone/Language → 4-Step Setup flow.
 
-| Area                     | Delivers                                                                                                                                                                                                                                                              |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **PostgreSQL (`V1`)**    | `users`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, `audit_log`                                                                                                                                                                                |
-| **REST Endpoints**       | `POST /api/v1/auth/register`<br>`POST /api/v1/auth/login`<br>`POST /api/v1/auth/google`<br>`POST /api/v1/auth/refresh`<br>`POST /api/v1/auth/logout`<br>`POST /api/v1/auth/verify-email`<br>`POST /api/v1/auth/forgot-password`<br>`POST /api/v1/auth/reset-password` |
-| **Onboarding Endpoints** | `PUT /api/v1/users/me/onboarding-profile`<br>`PATCH /api/v1/users/me/setup-status`                                                                                                                                                                                    |
-| **Security & Infra**     | Spring Security OAuth2 JWT , Argon2id password hashing, Bucket4j in-memory rate limiting on `/api/v1/auth/*`                                                                                                                                                          |
-| **Mobile Logic**         | `AuthState` persistence (Keystore refresh token, in-memory access token), token refresh interceptor, onboarding state routing                                                                                                                                         |
+| Area                     | Delivers                                                                                                                                                                                                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **PostgreSQL (`V1`)**    | `users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, `audit_log`                                                                                                                                                                              |
+| **REST Endpoints**       | `POST /api/v1/auth/signup`<br>`POST /api/v1/auth/login`<br>`POST /api/v1/auth/google`<br>`POST /api/v1/auth/refresh`<br>`POST /api/v1/auth/logout`<br>`POST /api/v1/auth/verify-email`<br>`POST /api/v1/auth/forgot-password`<br>`POST /api/v1/auth/reset-password` |
+| **Onboarding Endpoints** | `PATCH /api/v1/users/me/onboarding-profile`<br>`PATCH /api/v1/users/me/setup-status`                                                                                                                                                                                |
+| **Security & Infra**     | Spring Security OAuth2 JWT , Argon2id password hashing, Bucket4j in-memory rate limiting on `/api/v1/auth/*`                                                                                                                                                        |
+| **Mobile Logic**         | `AuthState` persistence (Keystore refresh token, in-memory access token), token refresh interceptor, onboarding state routing                                                                                                                                       |
 
-**Exit criteria:** A user can register, complete the post-signup phone/language step, step through the 4 setup stages in order, log in, and rotate/revoke refresh tokens.
+**Exit criteria:** A user can signup, complete the post-signup phone/language step, step through the 4 setup stages in order, log in, and rotate/revoke refresh tokens.
+**V1 implementation checklist:** See [docs/backend/v1/checklist.md](v1/checklist.md).
 
 ---
 
@@ -93,7 +94,7 @@
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | **PostgreSQL (`V6`)** | `dictionary_entries`, `dictionary_videos` (manifest gains `dictionary[]`; push is optional / post-MVP and uses `devices.push_token` from `V1`) |
 | **Streaming & REST**  | `sawt.calls.v1.CallTranslationService/StreamInCallSession`<br>`GET /api/v1/dictionary`                                                         |
-| **Push**              | FCM sender using `devices.push_token`; an endpoint for the app to register and update its push token                                           |
+| **Push**              | FCM sender using `devices.push_token`; an endpoint for the app to signup and update its push token                                             |
 | **Mobile Logic**      | In-call translation UI and call gRPC stream client, dictionary video caching, FCM token registration and notification handling                 |
 
 **Not considered yet:** Injecting synthesized audio into a cellular call's uplink and capturing its downlink on Android (third-party app access). Feasibility is not assessed, so this phase covers the backend call stream only. The mobile audio path is an open item.
@@ -102,4 +103,5 @@
 
 - **F11 (calls, backend stream):** A test client opens `StreamInCallSession`, streams sign chunks and downlink audio frames, and receives translated voice frames and live `CallCaptionEvent` captions. Nothing from the call is recorded or persisted on the server. End-to-end phone-call audio injection is not part of these criteria (not considered yet).
 - **F9 (dictionary):** `GET /api/v1/dictionary?topic=&cursor=` returns paged, topic-grouped entries with a video URL and SHA-256; the app downloads a clip, verifies the checksum and plays it offline.
-- **F8b (push, optional / post-MVP):** The app registers its FCM token on its `devices` row, the backend sends a push to that device, and a revoked device or deleted account stops receiving pushes.
+- **F8b (push, optional / post-MVP):** The app signups its FCM token on its `devices` row, the backend sends a push to that device, and a revoked device or deleted account stops receiving pushes.
+

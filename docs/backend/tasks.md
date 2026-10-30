@@ -26,14 +26,7 @@
 
 ## Backend
 
-- [ ] **Phase 1 – Spring Boot API Gateway (`apps/api`)**
-  - [ ] Initialize the Spring Boot service with Spring Security and OAuth2 JWT authentication.
-  - [ ] Add short-lived access tokens, rotating refresh tokens, TLS 1.3, and AES-256 encryption.
-  - [ ] Create the Phase 1 PostgreSQL entities: `users`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, and `audit_log`.
-  - [ ] Implement account endpoints: register, login, Google sign-in, refresh, logout, email verification, password recovery, and password reset.
-  - [ ] Implement `PUT /api/v1/users/me/onboarding-profile`.
-  - [ ] Implement ordered `PATCH /api/v1/users/me/setup-status` progression.
-  - [ ] Add Argon2id password hashing and rate limiting on authentication endpoints.
+- [ ] Complete the [V1 checklist](v1/checklist.md) and meet its Phase 1 exit criteria.
 
 - [ ] **Phase 2 – Local-First Sync API**
   - [ ] Create the Phase 2 PostgreSQL sequence and entities: `sync_server_seq`, `phrase_groups`, `favorite_phrases`, `user_settings`, `emergency_config`, `emergency_contacts`, and `calibration_hints`.
