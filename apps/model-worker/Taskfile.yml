@@ -1,0 +1,22 @@
+version: '3'
+
+tasks:
+  build:
+    desc: Install worker dependencies
+    cmds:
+      - uv sync
+
+  test:
+    desc: Run worker tests
+    cmds:
+      - uv run pytest
+
+  lint:
+    desc: Lint and type-check the worker
+    cmds:
+      - uv run ruff check .
+
+  run:
+    desc: Run the gRPC worker locally
+    cmds:
+      - uv run python -m model_worker

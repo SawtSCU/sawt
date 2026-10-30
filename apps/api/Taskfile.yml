@@ -1,0 +1,25 @@
+version: '3'
+
+vars:
+  GRADLEW: '{{if eq OS "windows"}}gradlew.bat{{else}}./gradlew{{end}}'
+
+tasks:
+  build:
+    desc: Build the Spring Boot API
+    cmds:
+      - '{{.GRADLEW}} build -x test'
+
+  test:
+    desc: Run API tests
+    cmds:
+      - '{{.GRADLEW}} test'
+
+  lint:
+    desc: Run API checks
+    cmds:
+      - '{{.GRADLEW}} check -x test'
+
+  run:
+    desc: Run the API locally
+    cmds:
+      - '{{.GRADLEW}} bootRun'

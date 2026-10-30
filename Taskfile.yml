@@ -1,0 +1,52 @@
+version: "3"
+
+# Root Taskfile. Run `task` to list all tasks.
+# Install: winget install Task.Task
+
+includes:
+  api:
+    taskfile: apps/api/Taskfile.yml
+    dir: apps/api
+  android:
+    taskfile: apps/android/Taskfile.yml
+    dir: apps/android
+  worker:
+    taskfile: apps/model-worker/Taskfile.yml
+    dir: apps/model-worker
+
+vars:
+  COMPOSE_FILE: infra/docker-compose.yml
+
+tasks:
+  default:
+    desc: List all tasks
+    cmds:
+      - task --list
+    silent: true
+
+  build:
+    desc: Build every app
+    deps: [api:build, android:build, worker:build]
+
+  test:
+    desc: Run all tests
+    deps: [api:test, android:test, worker:test]
+
+  lint:
+    desc: Run all linters
+    deps: [api:lint, android:lint, worker:lint]
+
+  up:
+    desc: Start the local stack
+    cmds:
+      - docker compose -f {{.COMPOSE_FILE}} up -d --build
+
+  down:
+    desc: Stop the local stack
+    cmds:
+      - docker compose -f {{.COMPOSE_FILE}} down
+
+  logs:
+    desc: Tail logs of the local stack
+    cmds:
+      - docker compose -f {{.COMPOSE_FILE}} logs -f

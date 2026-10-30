@@ -1,0 +1,25 @@
+version: '3'
+
+vars:
+  GRADLEW: '{{if eq OS "windows"}}gradlew.bat{{else}}./gradlew{{end}}'
+
+tasks:
+  build:
+    desc: Assemble the debug APK
+    cmds:
+      - '{{.GRADLEW}} assembleDebug'
+
+  test:
+    desc: Run Android unit tests
+    cmds:
+      - '{{.GRADLEW}} testDebugUnitTest'
+
+  lint:
+    desc: Run Android lint
+    cmds:
+      - '{{.GRADLEW}} lintDebug'
+
+  install:
+    desc: Install the debug build on a connected device
+    cmds:
+      - '{{.GRADLEW}} installDebug'
