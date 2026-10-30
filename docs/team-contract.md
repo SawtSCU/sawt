@@ -1,6 +1,6 @@
 # Team Contract
 
-Our working agreement for the graduation project. Everyone signs by adding their name below.
+Our working agreement for the graduation project.
 
 ## 1. Code and workflow
 
