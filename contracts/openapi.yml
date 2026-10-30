@@ -1,0 +1,1036 @@
+openapi: 3.0.3
+info:
+  title: Sawt API - Phase 1 (V1)
+  description: >
+    Specification for Sawt Phase 1: Accounts, Authentication, and Onboarding.
+    Includes rate-limited auth endpoints, token rotation, and onboarding state machine.
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local development server
+  - url: /api/v1
+    description: Relative API root
+
+security: []
+
+paths:
+  /auth/signup:
+    post:
+      summary: Register a new account
+      description: >
+        Registers a new user account. To prevent account enumeration, this endpoint returns 201
+        with an identical generic response whether the email is new or already registered.
+        If the email already exists, an email notice is sent to the existing account owner.
+      operationId: signup
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignupRequest"
+            example:
+              firstName: Omar
+              lastName: Ahmed
+              email: user@example.com
+              password: S3cure-pass!
+              passwordConfirm: S3cure-pass!
+      responses:
+        "201":
+          description: Registration request received. Verification email dispatched if applicable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignupResponse"
+              example:
+                data:
+                  email: user@example.com
+                  emailVerified: false
+                message: If this email can be registered, a verification email has been sent.
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+
+  /auth/login:
+    post:
+      summary: User login
+      description: >
+        Authenticates a user with email and password, returning short-lived access JWT and
+        rotating opaque refresh token. Automatically registers or updates the client device.
+      operationId: login
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+            example:
+              email: user@example.com
+              password: S3cure-pass!
+              device:
+                deviceId: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                platform: android
+                name: Pixel 8
+                pushToken: null
+      responses:
+        "200":
+          description: Login successful.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSuccessResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          description: Invalid email or password.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: INVALID_CREDENTIALS
+                message: Invalid email or password.
+                requestId: 7f3c-8a1b
+        "403":
+          description: Email is not verified (only returned if password matches).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: EMAIL_NOT_VERIFIED
+                message: Email verification required before login.
+                requestId: 7f3c-8a1b
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+
+  /auth/google:
+    post:
+      summary: Google Sign-In
+      description: >
+        Authenticates via Google ID token. Auto-creates account and links with existing accounts
+        matching the verified email. Automatically marks email as verified.
+      operationId: googleLogin
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GoogleAuthRequest"
+            example:
+              idToken: eyJhbGciOiJSUzI1NiIsImtpZCI6...
+              device:
+                deviceId: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                platform: android
+                name: Pixel 8
+                pushToken: null
+      responses:
+        "200":
+          description: Existing user authenticated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoogleAuthResponse"
+        "201":
+          description: New user created and authenticated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoogleAuthResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          description: Google ID token is invalid, expired, or audience does not match.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: INVALID_GOOGLE_TOKEN
+                message: Invalid or expired Google ID token.
+                requestId: 7f3c-8a1b
+        "403":
+          description: Google account email is not verified.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: GOOGLE_EMAIL_NOT_VERIFIED
+                message: Google account email has not been verified.
+                requestId: 7f3c-8a1b
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+
+  /auth/refresh:
+    post:
+      summary: Refresh access token
+      description: Atomically rotates the refresh token and returns a new access JWT.
+      operationId: refreshToken
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshTokenRequest"
+            example:
+              refreshToken: 9b2d308f-2877-4c31-8e9a-762f01f2aa4b
+              deviceId: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+      responses:
+        "200":
+          description: Token refreshed and rotated successfully.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefreshTokenResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          description: Refresh token invalid, expired, revoked, or reused.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalid:
+                  value:
+                    code: INVALID_REFRESH_TOKEN
+                    message: The refresh token is invalid or expired.
+                    requestId: 7f3c-8a1b
+                reused:
+                  value:
+                    code: REFRESH_TOKEN_REUSED
+                    message: Revoked or previously rotated refresh token presented.
+                    requestId: 7f3c-8a1b
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+
+  /auth/logout:
+    post:
+      summary: Revoke refresh token and log out
+      description: Revokes the specified refresh token, or all sessions if `allDevices` is true.
+      operationId: logout
+      tags:
+        - Authentication
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LogoutRequest"
+            example:
+              refreshToken: 9b2d308f-2877-4c31-8e9a-762f01f2aa4b
+              allDevices: false
+      responses:
+        "200":
+          description: Logout successful.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+              example:
+                message: Logged out.
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /auth/verify-email:
+    post:
+      summary: Verify email address
+      description: Verifies user email via one-time token from deep link. Tokens expire after 10 minutes.
+      operationId: verifyEmail
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyEmailRequest"
+            example:
+              token: 18f50c0c-7b44-48f8-b32b-8a8b1b22e1b9
+      responses:
+        "200":
+          description: Email successfully verified.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerifyEmailResponse"
+              example:
+                data:
+                  email: user@example.com
+                  emailVerified: true
+                message: Email verified.
+        "400":
+          description: Validation error or invalid/expired token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalidToken:
+                  value:
+                    code: INVALID_TOKEN
+                    message: Token is invalid or has already been used.
+                    requestId: 7f3c-8a1b
+                expiredToken:
+                  value:
+                    code: TOKEN_EXPIRED
+                    message: Token has expired. Please request a new one.
+                    requestId: 7f3c-8a1b
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+
+  /auth/resend-verification:
+    post:
+      summary: Resend verification email
+      description: >
+        Requests a new verification email for an unverified account.
+        Returns a generic 200 response to prevent enumeration. Invalidates any existing unused verification token.
+      operationId: resendVerification
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailRequest"
+            example:
+              email: user@example.com
+      responses:
+        "200":
+          description: Generic confirmation response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+              example:
+                message: If this email is registered and unverified, a new verification email has been sent.
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+
+  /auth/forgot-password:
+    post:
+      summary: Initiate password reset
+      description: >
+        Sends password reset instructions to the provided email if registered.
+        Always returns generic 200 to prevent enumeration. Tokens expire in 10 minutes.
+        Google-only accounts receive an email notice without reset token.
+      operationId: forgotPassword
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailRequest"
+            example:
+              email: user@example.com
+      responses:
+        "200":
+          description: Generic confirmation response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+              example:
+                message: If this email is registered, a password reset email has been sent.
+        "400":
+          $ref: "#/components/responses/ValidationError"
+
+  /auth/reset-password:
+    post:
+      summary: Reset password and auto-login
+      description: >
+        Validates reset token and sets a new password. Revokes all prior active sessions
+        and automatically logs the user in on the current device.
+      operationId: resetPassword
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetPasswordRequest"
+            example:
+              token: 18f50c0c-7b44-48f8-b32b-8a8b1b22e1b9
+              password: N3w-pass-123
+              passwordConfirm: N3w-pass-123
+              device:
+                deviceId: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                platform: android
+                name: Pixel 8
+                pushToken: null
+      responses:
+        "200":
+          description: Password reset successfully and user logged in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSuccessResponse"
+        "400":
+          description: Validation failed or token invalid/expired.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                passwordsMismatch:
+                  value:
+                    code: VALIDATION_FAILED
+                    message: One or more fields are invalid.
+                    details:
+                      - field: passwordConfirm
+                        code: PASSWORDS_DO_NOT_MATCH
+                        message: Passwords do not match.
+                    requestId: 7f3c-8a1b
+                invalidToken:
+                  value:
+                    code: INVALID_TOKEN
+                    message: Token is invalid or has already been used.
+                    requestId: 7f3c-8a1b
+                expiredToken:
+                  value:
+                    code: TOKEN_EXPIRED
+                    message: Token has expired. Please request a new one.
+                    requestId: 7f3c-8a1b
+
+  /me:
+    patch:
+      summary: Update user profile
+      description: >
+        Partially updates first name, last name, and/or profile picture URL for the authenticated user.
+      operationId: updateProfile
+      tags:
+        - User Profile
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+            example:
+              firstName: Omar
+              lastName: Ahmed
+              pictureUrl: https://ui-avatars.com/api/?name=Omar+Ahmed
+      responses:
+        '200':
+          description: Profile updated successfully.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /users/me/onboarding-profile:
+    patch:
+      summary: Update onboarding language preferences
+      description: >
+        Partially updates language and dialect preferences for the authenticated user.
+        Can be called during onboarding or updated post-onboarding.
+      operationId: updateOnboardingProfile
+      tags:
+        - Onboarding
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OnboardingProfilePatchRequest"
+            example:
+              arabicAudioLanguage: ar-EG
+              signLanguageDialect: egyptian
+              interfaceLanguage: ar
+      responses:
+        "200":
+          description: Updated profile data.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnboardingProfileResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /users/me/setup-status:
+    patch:
+      summary: Progress onboarding setup stage
+      description: >
+        Marks an onboarding step as completed. Steps must progress sequentially:
+        CONNECTION -> CALIBRATION -> EMERGENCY_SETUP -> PHONE_COMPATIBILITY.
+      operationId: updateSetupStatus
+      tags:
+        - Onboarding
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetupStatusUpdateRequest"
+            example:
+              completedStep: CONNECTION
+      responses:
+        "200":
+          description: Updated setup progression.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupStatusResponse"
+              example:
+                data:
+                  completedSteps:
+                    - CONNECTION
+                  currentStep: CALIBRATION
+                  setupComplete: false
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "409":
+          description: Step progression error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                outOfOrder:
+                  value:
+                    code: STEP_OUT_OF_ORDER
+                    message: Step cannot be completed out of order.
+                    requestId: 7f3c-8a1b
+                alreadyCompleted:
+                  value:
+                    code: STEP_ALREADY_COMPLETED
+                    message: This step has already been completed.
+                    requestId: 7f3c-8a1b
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access JWT token returned upon login or token refresh.
+
+  responses:
+    ValidationError:
+      description: Request validation failed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            code: VALIDATION_FAILED
+            message: One or more fields are invalid.
+            details:
+              - field: email
+                code: INVALID_FORMAT
+                message: Email is not valid.
+            requestId: 7f3c-8a1b
+    UnauthorizedError:
+      description: Access token missing, expired, or invalid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            code: UNAUTHORIZED
+            message: Full authentication is required to access this resource.
+            requestId: 7f3c-8a1b
+    RateLimitedError:
+      description: Too many requests. Rate limit exceeded.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+          description: Time to wait in seconds before retrying.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            code: RATE_LIMITED
+            message: Too many requests. Please try again later.
+            requestId: 7f3c-8a1b
+
+  schemas:
+    DeviceDto:
+      type: object
+      required:
+        - deviceId
+        - platform
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+          example: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+        platform:
+          type: string
+          enum: [android, ios]
+          example: android
+        name:
+          type: string
+          nullable: true
+          example: Pixel 8
+        pushToken:
+          type: string
+          nullable: true
+          example: fcm_token_string_here
+
+    UserSummaryDto:
+      type: object
+      required:
+        - id
+        - firstName
+        - lastName
+        - email
+        - pictureUrl
+        - setupStatus
+      properties:
+        id:
+          type: string
+          format: uuid
+        firstName:
+          type: string
+          example: Omar
+        lastName:
+          type: string
+          example: Ahmed
+        email:
+          type: string
+          format: email
+          example: user@example.com
+        pictureUrl:
+          type: string
+          format: uri
+          description: Profile picture or default generated avatar URL based on user name.
+          example: https://ui-avatars.com/api/?name=Omar+Ahmed
+        setupStatus:
+          $ref: "#/components/schemas/SetupStep"
+
+    SetupStep:
+      type: string
+      enum:
+        - CONNECTION
+        - CALIBRATION
+        - EMERGENCY_SETUP
+        - PHONE_COMPATIBILITY
+        - COMPLETED
+
+    SignupRequest:
+      type: object
+      required:
+        - firstName
+        - lastName
+        - email
+        - password
+        - passwordConfirm
+      properties:
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: Omar
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: Ahmed
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          example: user@example.com
+        password:
+          type: string
+          minLength: 10
+          maxLength: 128
+          example: S3cure-pass!
+        passwordConfirm:
+          type: string
+          minLength: 10
+          maxLength: 128
+          example: S3cure-pass!
+
+    SignupResponse:
+      type: object
+      required:
+        - data
+        - message
+      properties:
+        data:
+          type: object
+          required:
+            - email
+            - emailVerified
+          properties:
+            email:
+              type: string
+              format: email
+            emailVerified:
+              type: boolean
+              example: false
+        message:
+          type: string
+          example: If this email can be registered, a verification email has been sent.
+
+    LoginRequest:
+      type: object
+      required:
+        - email
+        - password
+        - device
+      properties:
+        email:
+          type: string
+          format: email
+          example: user@example.com
+        password:
+          type: string
+          example: S3cure-pass!
+        device:
+          $ref: "#/components/schemas/DeviceDto"
+
+    GoogleAuthRequest:
+      type: object
+      required:
+        - idToken
+        - device
+      properties:
+        idToken:
+          type: string
+          description: Google OpenID Connect ID token.
+        device:
+          $ref: "#/components/schemas/DeviceDto"
+
+    AuthSuccessResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: object
+          required:
+            - accessToken
+            - accessTokenExpiresIn
+            - refreshToken
+            - refreshTokenExpiresIn
+            - user
+          properties:
+            accessToken:
+              type: string
+              description: Signed JWT access token.
+            accessTokenExpiresIn:
+              type: integer
+              description: Access token TTL in seconds (e.g. 900 for 15 minutes).
+              example: 900
+            refreshToken:
+              type: string
+              description: Opaque rotating refresh token.
+            refreshTokenExpiresIn:
+              type: integer
+              description: Refresh token TTL in seconds (e.g. 2592000 for 30 days).
+              example: 2592000
+            user:
+              $ref: "#/components/schemas/UserSummaryDto"
+        message:
+          type: string
+          nullable: true
+
+    GoogleAuthResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          allOf:
+            - $ref: "#/components/schemas/AuthSuccessResponse/properties/data"
+            - type: object
+              required:
+                - isNewUser
+              properties:
+                isNewUser:
+                  type: boolean
+                  example: true
+
+    RefreshTokenRequest:
+      type: object
+      required:
+        - refreshToken
+        - deviceId
+      properties:
+        refreshToken:
+          type: string
+          example: 9b2d308f-2877-4c31-8e9a-762f01f2aa4b
+        deviceId:
+          type: string
+          format: uuid
+          example: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+
+    RefreshTokenResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: object
+          required:
+            - accessToken
+            - accessTokenExpiresIn
+            - refreshToken
+            - refreshTokenExpiresIn
+          properties:
+            accessToken:
+              type: string
+            accessTokenExpiresIn:
+              type: integer
+              example: 900
+            refreshToken:
+              type: string
+            refreshTokenExpiresIn:
+              type: integer
+              example: 2592000
+
+    LogoutRequest:
+      type: object
+      required:
+        - refreshToken
+      properties:
+        refreshToken:
+          type: string
+        allDevices:
+          type: boolean
+          default: false
+
+    VerifyEmailRequest:
+      type: object
+      required:
+        - token
+      properties:
+        token:
+          type: string
+
+    VerifyEmailResponse:
+      type: object
+      required:
+        - data
+        - message
+      properties:
+        data:
+          type: object
+          required:
+            - email
+            - emailVerified
+          properties:
+            email:
+              type: string
+              format: email
+            emailVerified:
+              type: boolean
+              example: true
+        message:
+          type: string
+          example: Email verified.
+
+    EmailRequest:
+      type: object
+      required:
+        - email
+      properties:
+        email:
+          type: string
+          format: email
+          example: user@example.com
+
+    ResetPasswordRequest:
+      type: object
+      required:
+        - token
+        - password
+        - passwordConfirm
+        - device
+      properties:
+        token:
+          type: string
+        password:
+          type: string
+          minLength: 10
+          maxLength: 128
+        passwordConfirm:
+          type: string
+          minLength: 10
+          maxLength: 128
+        device:
+          $ref: "#/components/schemas/DeviceDto"
+
+    UpdateProfileRequest:
+      type: object
+      description: Fields to update in user profile. At least one field should be provided.
+      properties:
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: Omar
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: Ahmed
+        pictureUrl:
+          type: string
+          format: uri
+          maxLength: 2048
+          example: https://ui-avatars.com/api/?name=Omar+Ahmed
+
+    UserProfileResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/UserSummaryDto'
+        message:
+          type: string
+          example: Profile updated successfully.
+
+    OnboardingProfilePatchRequest:
+      type: object
+      properties:
+        arabicAudioLanguage:
+          type: string
+          enum: [ar-EG]
+          example: ar-EG
+        signLanguageDialect:
+          type: string
+          enum: [egyptian]
+          example: egyptian
+        interfaceLanguage:
+          type: string
+          enum: [ar, en]
+          example: ar
+
+    OnboardingProfileResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: object
+          required:
+            - arabicAudioLanguage
+            - signLanguageDialect
+            - interfaceLanguage
+          properties:
+            arabicAudioLanguage:
+              type: string
+              example: ar-EG
+            signLanguageDialect:
+              type: string
+              example: egyptian
+            interfaceLanguage:
+              type: string
+              example: ar
+
+    SetupStatusUpdateRequest:
+      type: object
+      required:
+        - completedStep
+      properties:
+        completedStep:
+          $ref: "#/components/schemas/SetupStep"
+
+    SetupStatusResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: object
+          required:
+            - completedSteps
+            - setupComplete
+          properties:
+            completedSteps:
+              type: array
+              items:
+                $ref: "#/components/schemas/SetupStep"
+            currentStep:
+              allOf:
+                - $ref: "#/components/schemas/SetupStep"
+              nullable: true
+            setupComplete:
+              type: boolean
+              example: false
+
+    MessageResponse:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          example: Operation completed successfully.
+
+    ValidationErrorDetail:
+      type: object
+      required:
+        - field
+        - code
+        - message
+      properties:
+        field:
+          type: string
+          example: passwordConfirm
+        code:
+          type: string
+          example: PASSWORDS_DO_NOT_MATCH
+        message:
+          type: string
+          example: Passwords do not match.
+
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          example: VALIDATION_FAILED
+        message:
+          type: string
+          example: One or more fields are invalid.
+        details:
+          type: array
+          items:
+            $ref: "#/components/schemas/ValidationErrorDetail"
+        requestId:
+          type: string
+          example: 7f3c-8a1b-4321
