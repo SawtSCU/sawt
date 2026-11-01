@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: Sawt API - Phase 1 (V1)
+  title: Sawt API
   description: >
     Specification for Sawt Phase 1: Accounts, Authentication, and Onboarding.
     Includes rate-limited auth endpoints, token rotation, and onboarding state machine.
@@ -426,22 +426,22 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpdateProfileRequest'
+              $ref: "#/components/schemas/UpdateProfileRequest"
             example:
               firstName: Omar
               lastName: Ahmed
               pictureUrl: https://ui-avatars.com/api/?name=Omar+Ahmed
       responses:
-        '200':
+        "200":
           description: Profile updated successfully.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/UserProfileResponse'
-        '400':
-          $ref: '#/components/responses/ValidationError'
-        '401':
-          $ref: '#/components/responses/UnauthorizedError'
+                $ref: "#/components/schemas/UserProfileResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
 
   /users/me/onboarding-profile:
     patch:
@@ -915,7 +915,7 @@ components:
         - data
       properties:
         data:
-          $ref: '#/components/schemas/UserSummaryDto'
+          $ref: "#/components/schemas/UserSummaryDto"
         message:
           type: string
           example: Profile updated successfully.
