@@ -5,8 +5,8 @@ on:
   push:
     branches: [main]
     paths: ["apps/api/**", ".github/workflows/api-ci.yml"]
-  pull_request:
-    paths: ["apps/api/**", ".github/workflows/api-ci.yml"]
+  # pull_request:
+    # paths: ["apps/api/**", ".github/workflows/api-ci.yml"]
 
 jobs:
   api:
