@@ -1,0 +1,22 @@
+# Secrets / local config
+.env
+infra/.env
+local.properties
+
+# Build output
+build/
+out/
+.gradle/
+
+# Android
+captures/
+.cxx/
+.externalNativeBuild/
+*.apk
+*.aab
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store

@@ -2,8 +2,16 @@ version: '3'
 
 vars:
   GRADLEW: '{{if eq OS "windows"}}gradlew.bat{{else}}./gradlew{{end}}'
+  GRADLE_VERSION: '8.14.2'
 
 tasks:
+  wrapper:
+    desc: Generate the Gradle wrapper (one time, needs Gradle installed)
+    status:
+      - test -f gradle/wrapper/gradle-wrapper.jar
+    cmds:
+      - gradle wrapper --gradle-version {{.GRADLE_VERSION}}
+
   build:
     desc: Build the Spring Boot API
     cmds:
@@ -20,6 +28,16 @@ tasks:
       - '{{.GRADLEW}} check -x test'
 
   run:
-    desc: Run the API locally
+    desc: Run the API locally (needs Postgres + Redis, see `task infra` at the root)
     cmds:
       - '{{.GRADLEW}} bootRun'
+
+  clean:
+    desc: Delete build output
+    cmds:
+      - '{{.GRADLEW}} clean'
+
+  docker:
+    desc: Build the API Docker image (sawt-api:dev)
+    cmds:
+      - docker build -t sawt-api:dev .

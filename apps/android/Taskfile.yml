@@ -2,8 +2,16 @@ version: '3'
 
 vars:
   GRADLEW: '{{if eq OS "windows"}}gradlew.bat{{else}}./gradlew{{end}}'
+  GRADLE_VERSION: '8.14.2'
 
 tasks:
+  wrapper:
+    desc: Generate the Gradle wrapper (one time, needs Gradle installed)
+    status:
+      - test -f gradle/wrapper/gradle-wrapper.jar
+    cmds:
+      - gradle wrapper --gradle-version {{.GRADLE_VERSION}}
+
   build:
     desc: Assemble the debug APK
     cmds:
@@ -23,3 +31,13 @@ tasks:
     desc: Install the debug build on a connected device
     cmds:
       - '{{.GRADLEW}} installDebug'
+
+  clean:
+    desc: Delete build output
+    cmds:
+      - '{{.GRADLEW}} clean'
+
+  docker:
+    desc: Build the debug APK in Docker -> build/docker-apk/sawt-debug.apk
+    cmds:
+      - docker build --target apk --output type=local,dest=build/docker-apk .
