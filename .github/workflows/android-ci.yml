@@ -34,7 +34,6 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          cmdline-tools-version: 22.0
           packages: "platforms;android-37.0 build-tools;36.0.0"
 
       - name: Lint
