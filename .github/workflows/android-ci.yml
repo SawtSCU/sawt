@@ -3,39 +3,50 @@ name: Android CI
 on:
   push:
     branches: [main]
-    paths: ["apps/android/**", ".github/workflows/android-ci.yml"]
-  # pull_request:
-    # paths: ["apps/android/**", ".github/workflows/android-ci.yml"]
+    paths:
+      - "apps/android/**"
+      - "*.gradle.kts"
+      - "gradle/**"
+      - "gradle.properties"
+      - ".github/workflows/android-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/android/**"
+      - "*.gradle.kts"
+      - "gradle/**"
+      - "gradle.properties"
+      - ".github/workflows/android-ci.yml"
 
 jobs:
   android:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/android
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
         with:
-          gradle-version: "8.14.2"
+          packages: "platforms;android-37.0 build-tools;36.0.0"
 
       - name: Lint
-        run: gradle lintDebug
+        run: ./gradlew :apps:android:lintDebug
 
       - name: Unit tests
-        run: gradle testDebugUnitTest
+        run: ./gradlew :apps:android:testDebugUnitTest
 
       - name: Build debug APK
-        run: gradle assembleDebug
+        run: ./gradlew :apps:android:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: sawt-debug-apk
-          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          path: apps/android/build/outputs/apk/debug/android-debug.apk

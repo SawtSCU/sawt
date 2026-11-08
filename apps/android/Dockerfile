@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
 
 # ---- build ----
-FROM gradle:8.14-jdk17 AS build
+FROM eclipse-temurin:21-jdk AS build
 USER root
 
 ENV ANDROID_HOME=/opt/android-sdk \
     ANDROID_SDK_ROOT=/opt/android-sdk
-ENV PATH="${PATH}:${ANDROID_HOME}/cmdline-tools/latest/bin"
+ENV PATH="${PATH}:${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools"
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends unzip curl ca-certificates \
@@ -20,13 +20,18 @@ RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" \
     && rm /tmp/cmdline-tools.zip
 
 RUN yes | sdkmanager --licenses > /dev/null \
-    && sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+    && sdkmanager "platform-tools" "platforms;android-37" "build-tools;36.0.0"
 
 WORKDIR /workspace
-COPY . .
-RUN --mount=type=cache,target=/home/gradle/.gradle \
-    gradle --no-daemon assembleDebug
+
+# Copy root Gradle files and android module
+COPY gradlew gradlew.bat ./
+COPY gradle gradle
+COPY settings.gradle.kts build.gradle.kts gradle.properties ./
+COPY apps/android apps/android
+
+RUN ./gradlew :apps:android:assembleDebug --no-daemon
 
 # ---- output only the APK ----
 FROM scratch AS apk
-COPY --from=build /workspace/app/build/outputs/apk/debug/app-debug.apk /sawt-debug.apk
+COPY --from=build /workspace/apps/android/build/outputs/apk/debug/android-debug.apk /sawt-debug.apk

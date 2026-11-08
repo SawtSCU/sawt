@@ -15,13 +15,11 @@ Sawt is an assistive communication project that translates Egyptian Sign Languag
 
 Start with [product requirements](docs/product-requirements.md), [architecture](docs/architecture.md), and [agent guidelines](AGENTS.md).
 
-
 ## Getting started (local development)
 
-Requirements: [Task](https://taskfile.dev), JDK 21 (API), JDK 17 + Android Studio / Android SDK (app), Docker, and Gradle (only once, to generate the wrappers).
+Requirements: [Task](https://taskfile.dev), JDK 21 (API), JDK 21 + Android Studio / Android SDK (android), Docker.
 
 ```bash
-task wrapper   # one time: generates gradlew for apps/api and apps/android
 task build     # build everything (API jar + Android debug APK)
 task test      # run all tests
 task compose   # docker compose up: Postgres + Redis + API  ->  http://localhost:8080/actuator/health

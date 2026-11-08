@@ -1,7 +1,8 @@
+import org.springframework.boot.gradle.plugin.SpringBootPlugin
+
 plugins {
     java
-    id("org.springframework.boot") version "3.5.0"
-    id("io.spring.dependency-management") version "1.1.7"
+    alias(libs.plugins.spring.boot)
 }
 
 group = "com.sawt"
@@ -9,15 +10,14 @@ version = "0.0.1-SNAPSHOT"
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(21)
+        languageVersion.set(JavaLanguageVersion.of(21))
+        vendor.set(JvmVendorSpec.AZUL)
     }
 }
 
-repositories {
-    mavenCentral()
-}
-
 dependencies {
+    implementation(platform(SpringBootPlugin.BOM_COORDINATES))
+
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
@@ -44,4 +44,8 @@ tasks.withType<Test> {
 // Only produce the executable fat jar (build/libs/sawt-api-*.jar)
 tasks.jar {
     enabled = false
+}
+
+base {
+    archivesName.set("sawt-api")
 }

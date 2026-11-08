@@ -1,43 +1,43 @@
 version: '3'
 
 vars:
-  GRADLEW: '{{if eq OS "windows"}}gradlew.bat{{else}}./gradlew{{end}}'
-  GRADLE_VERSION: '8.14.2'
+  # Tasks run with dir=ROOT_DIR. On Windows Task's embedded shell cannot resolve gradlew.bat
+  # on its own, so delegate to cmd.exe (%CD% expands to the root dir).
+  GRADLEW: '{{if eq OS "windows"}}cmd.exe /c %CD%\\gradlew.bat{{else}}./gradlew{{end}}'
 
 tasks:
-  wrapper:
-    desc: Generate the Gradle wrapper (one time, needs Gradle installed)
-    status:
-      - test -f gradle/wrapper/gradle-wrapper.jar
-    cmds:
-      - gradle wrapper --gradle-version {{.GRADLE_VERSION}}
-
   build:
     desc: Assemble the debug APK
+    dir: '{{.ROOT_DIR}}'
     cmds:
-      - '{{.GRADLEW}} assembleDebug'
+      - '{{.GRADLEW}} :apps:android:assembleDebug'
 
   test:
     desc: Run Android unit tests
+    dir: '{{.ROOT_DIR}}'
     cmds:
-      - '{{.GRADLEW}} testDebugUnitTest'
+      - '{{.GRADLEW}} :apps:android:testDebugUnitTest'
 
   lint:
     desc: Run Android lint
+    dir: '{{.ROOT_DIR}}'
     cmds:
-      - '{{.GRADLEW}} lintDebug'
+      - '{{.GRADLEW}} :apps:android:lintDebug'
 
   install:
     desc: Install the debug build on a connected device
+    dir: '{{.ROOT_DIR}}'
     cmds:
-      - '{{.GRADLEW}} installDebug'
+      - '{{.GRADLEW}} :apps:android:installDebug'
 
   clean:
-    desc: Delete build output
+    desc: Delete Android build output
+    dir: '{{.ROOT_DIR}}'
     cmds:
-      - '{{.GRADLEW}} clean'
+      - '{{.GRADLEW}} :apps:android:clean'
 
   docker:
-    desc: Build the debug APK in Docker -> build/docker-apk/sawt-debug.apk
+    desc: Build the debug APK in Docker -> apps/android/build/docker-apk/sawt-debug.apk
+    dir: '{{.ROOT_DIR}}'
     cmds:
-      - docker build --target apk --output type=local,dest=build/docker-apk .
+      - docker build -f apps/android/Dockerfile --target apk --output type=local,dest=apps/android/build/docker-apk .
