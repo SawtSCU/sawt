@@ -32,4 +32,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "sawt"
 include(":apps:api")
-// include(":apps:android")
+include(":apps:android")
