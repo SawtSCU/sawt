@@ -1,0 +1,11 @@
+# Auto-detect text files and normalize line endings to LF on commit
+* text=auto
+
+# Linux shell scripts must always use LF
+gradlew text eol=lf
+*.sh text eol=lf
+
+# Windows scripts must always use CRLF
+gradlew.bat text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
