@@ -1,5 +1,5 @@
 # Local development stack: Postgres + Redis + the Spring Boot API.
-# Run from the repo root:  task compose   (or: docker compose -f infra/docker-compose.yml up -d --build)
+# Run from the repo root:  task compose   (or: docker compose -f infra/docker-compose.yaml up -d --build)
 # Every value has a dev default, so it works without a .env file.
 # To override, copy infra/.env.example to infra/.env.
 name: sawt

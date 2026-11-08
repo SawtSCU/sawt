@@ -23,7 +23,7 @@ The stack is native on the phone, Java on the API, and Python only where the mod
 | Object storage          | S3-compatible bucket \|\| R2 Bucket                                                                                                                     | Encrypted backup blobs (AES-256-GCM), on-device model files, dictionary videos                                |
 | Armband                 | Hardware undecided, but it has an IMU beside the EMG electrodes; hardware-agnostic BLE GATT contract with EMG and IMU streams                           | Open decision, see the last section                                                                           |
 | Contracts               | Protobuf with buf; OpenAPI for REST                                                                                                                     | Versioned, checked for breaking changes in CI                                                                 |
-| Build                   | Gradle multi-project, just, buf, uv                                                                                                                     | Native Android and Spring builds, one command surface                                                         |
+| Build                   | Gradle multi-project, task (Taskfile), buf, uv                                                                           | Native Android and Spring builds, one command surface                                                         |
 | CI/CD                   | GitHub Actions with path filters                                                                                                                        | Each component builds only when it changes                                                                    |
 | AI training             | Separate repository, Python                                                                                                                             | Datasets and checkpoints stay out of the product repo                                                         |
 
@@ -63,7 +63,7 @@ Three links carry data, and each has one versioned contract: BLE to the phone, s
 | Link                                             | Protocol                                                            | Payload                                                                                                                                     | Notes                                                                                                                                                                                                                                                               |
 | ------------------------------------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Armband to phone                                 | BLE GATT, custom EMG service                                        | NOT DECIDED                                                                                                                                 | NOT DECIDED (see decision #22 (armband hardware)).                                                                                                                                                                                                                  |
-| Phone to API: accounts, sync, downloads, erasure | REST with OpenAPI over TLS 1.3                                      | JSON (REST / OpenAPI 3.1), Bearer JWT tokens. DTOs for auth, onboarding, sync, backup, manifest, dictionary, speech, feedback, and erasure. | HTTPS over TLS 1.3, Bearer JWT authorization. Governed by contracts/openapi.yaml. Covers account lifecycle, onboarding state machine, LWW sync, signed manifest downloads, and GDPR right-to-erasure cascade.                                                       |
+| Phone to API: accounts, sync, downloads, erasure | REST with OpenAPI over TLS 1.3                                      | JSON (REST / OpenAPI 3.1), Bearer JWT tokens. DTOs for auth, onboarding, sync, backup, manifest, dictionary, speech, feedback, and erasure. | HTTPS over TLS 1.3, Bearer JWT authorization. Governed by contracts/openapi.yml. Covers account lifecycle, onboarding state machine, LWW sync, signed manifest downloads, and GDPR right-to-erasure cascade.                                                       |
 | Phone to API: translation                        | gRPC bidirectional streaming over HTTP/2 with Protobuf over TLS 1.3 | Real-time stream of preprocessed EMG and IMU chunks (`TranslateChunkRequest`), calibration normalization values, sentence completion flag   | Preprocessed on mobile only by `libs/preprocessing`. Signal chunks are streamed continuously during signing to reduce end-to-end latency. Translation inference is signal-only; context hints (location, topics, keywords) are strictly excluded from the contract. |
 | API to worker                                    | gRPC client/bidirectional streaming                                 | Streamed protobuf signal chunks                                                                                                             | Methods: StreamTranslate (streaming chunks $\rightarrow$ translated Arabic text upon end-of-sentence flag), SpeechToText, TextToSpeech (server neural TTS).                                                                                                         |
 | Phone to object storage                          | HTTPS download, signed manifest                                     | Model files, dictionary videos                                                                                                              | The app checks the manifest version and checksum before activating a model.                                                                                                                                                                                         |
@@ -101,7 +101,7 @@ Sync is local-first: Room on the phone is the source of truth, and the app works
 
 ## Repositories, build and CI/CD
 
-The product lives in one monorepo built with Gradle, just and buf; AI training lives in its own repository and ships versioned models.
+The product lives in one monorepo built with Gradle, task (Taskfile) and buf; AI training lives in its own repository and ships versioned models.
 
 ```plain
 sawt/                      (product monorepo)
@@ -119,9 +119,126 @@ sawt-ai/                   (separate repo)
   data, training, evaluation, export; publishes versioned model artifacts
 ```
 
-- **Build tool.** Gradle builds Android and Spring natively with one protobuf setup. `just` wraps uv and firmware commands, and `buf` lints contracts and blocks breaking changes. Bazel was rejected: its setup cost and Android friction outweigh its cross-language caching for a team this size. Revisit only if builds become slow.
+- **Build tool.** Gradle builds Android and Spring natively with one protobuf setup. `task` (Taskfile) wraps commands, and `buf` lints contracts and blocks breaking changes. Bazel was rejected: its setup cost and Android friction outweigh its cross-language caching for a team this size. Revisit only if builds become slow.
 - **Model release path.** The AI repo's CI exports a model, uploads it to object storage, and updates the signed manifest. The monorepo only consumes the manifest.
 - **CI.** GitHub Actions with path filters. Contract checks (buf breaking, golden vectors) run on every change.
+
+## Backend API Architecture (`apps/api`)
+
+The Spring Boot backend API (`apps/api`) is structured around **Vertical Slice Architecture** (Package by Feature / Slice) rather than traditional horizontal technical layering.
+
+### Rationale & Design Principles
+
+Traditional layered architecture organizes code into technical tiers (`controllers/`, `services/`, `repositories/`, `models/`), forcing every feature to be fragmented across multiple folders and creating high coupling across technical boundaries. In contrast, Vertical Slice Architecture groups code around business features and capabilities:
+
+```mermaid
+flowchart TD
+    subgraph TraditionalLayered["Traditional Layered Architecture (Rejected)"]
+        direction TB
+        C["Controllers / Web Layer"]
+        S["Services / Business Layer"]
+        R["Repositories / Data Access Layer"]
+        E["Entities / Models"]
+        C --> S --> R --> E
+    end
+
+    subgraph VerticalSlices["Vertical Slice Architecture (Chosen)"]
+        direction LR
+        subgraph AuthSlice["auth slice"]
+            AC["AuthController"]
+            AS["AuthService"]
+            AR["RefreshTokenRepo"]
+            AE["RefreshToken"]
+        end
+        subgraph UserSlice["user slice"]
+            UC["UserController"]
+            US["OnboardingService"]
+            UR["UserRepo"]
+            UE["User / Profile"]
+        end
+        subgraph SyncSlice["sync slice"]
+            SC["SyncController"]
+            SS["SyncEngineService"]
+            SR["SyncRepos"]
+            SE["SyncEntities"]
+        end
+        subgraph Common["common / shared"]
+            Sec["Security & JWT"]
+            Ex["Global Exceptions"]
+            Cfg["Configs & Auditing"]
+        end
+        AuthSlice -.-> Common
+        UserSlice -.-> Common
+        SyncSlice -.-> Common
+    end
+```
+
+- **Feature Cohesion**: All code related to a specific domain or use case (HTTP endpoints, DTOs, business rules, persistence logic, queries, and validation) resides together in the same slice package.
+- **Low Coupling & Isolation**: Slices evolve, refactor, and can be removed independently with minimal ripple effects.
+- **Explicit Shared Infrastructure**: Cross-cutting concerns (Security filter chain, JWT authentication provider, global exception handling, base configurations, shared auditing) are isolated under `com.sawt.common`.
+- **Inter-Slice Communication**: Slices communicate with each other exclusively through clean public interfaces, internal domain events, or shared IDs—never by directly querying or mutating another slice's internal JPA repositories or entities.
+
+### Package Structure
+
+```plain
+apps/api/src/main/java/com/sawt/
+├── SawtApiApplication.java
+│
+├── common/                             # Cross-cutting infrastructure & shared kernel
+│   ├── config/                         # Spring configuration (JPA Auditing, Redis, WebMvc, OpenAPI)
+│   ├── security/                       # SecurityFilterChain, JWT filter, token utilities, UserPrincipal
+│   ├── exception/                      # GlobalExceptionHandler (@ControllerAdvice), ErrorResponse DTO
+│   └── audit/                          # Audit logging listeners and utilities
+│
+├── auth/                               # Phase 1: Authentication & Token Lifecycle slice
+│   ├── AuthController.java             # REST endpoints (/api/v1/auth/*)
+│   ├── AuthService.java                # Signup, login, refresh, logout, password reset logic
+│   ├── TokenService.java               # JWT minting and refresh token rotation logic
+│   ├── RefreshToken.java               # JPA Entity for refresh token family/rotation
+│   ├── OneTimeToken.java               # JPA Entity for email verification & password reset
+│   ├── RefreshTokenRepository.java     # Spring Data JPA Repository
+│   ├── OneTimeTokenRepository.java     # Spring Data JPA Repository
+│   └── dto/                            # Request/Response records (SignupRequest, LoginResponse, etc.)
+│
+├── user/                               # Phase 1: User Profile & Onboarding slice
+│   ├── UserController.java             # REST endpoints (/api/v1/users/me/*)
+│   ├── UserService.java                # User retrieval and profile management
+│   ├── OnboardingService.java          # 4-step setup progression enforcement
+│   ├── User.java                       # Root User entity
+│   ├── UserProfile.java                # Profile entity (name, preferred language, role)
+│   ├── SetupProgress.java              # Onboarding progress state entity
+│   ├── Device.java                     # Registered mobile/paired devices entity
+│   ├── UserRepository.java             # Spring Data JPA Repository
+│   ├── SetupProgressRepository.java    # Spring Data JPA Repository
+│   └── dto/                            # OnboardingProfileRequest, SetupStatusRequest, etc.
+│
+├── sync/                               # Phase 2: Local-First Sync slice
+│   ├── SyncController.java             # /api/v1/sync/{entity} push/pull endpoints
+│   ├── SyncService.java                # LWW conflict resolution, tombstone propagation
+│   ├── model/                          # Synced entities (PhraseGroup, FavoritePhrase, EmergencyContact)
+│   ├── repository/                     # Synced entity repositories
+│   └── dto/                            # PushRequest, PullResponse
+│
+├── translation/                        # Phase 3: Streaming Translation Gateway slice
+│   ├── TranslationGrpcService.java     # Bidirectional streaming gRPC service
+│   ├── TranslationSessionManager.java  # Active streaming translation sessions
+│   ├── RequestMetrics.java             # Anonymized latency metrics entity
+│   └── RequestMetricsRepository.java   # Metrics persistence
+│
+├── speech/                             # Phase 4: Partner Speech & Model Manifest slice
+│   ├── SpeechController.java           # STT / TTS REST endpoints
+│   ├── ModelManifestController.java    # Signed manifest delivery
+│   └── dto/                            # Manifest & speech DTOs
+│
+├── backup/                             # Phase 5: Zero-Knowledge E2EE Backup & Consent slice
+│   ├── BackupController.java           # Backup chunk upload/download endpoints
+│   ├── ConsentController.java          # Training consent toggles
+│   └── dto/
+│
+└── dictionary/                         # Phase 6: Sign Dictionary & Calls slice
+    ├── DictionaryController.java       # Sign dictionary endpoints & video URLs
+    └── CallTranslationGrpcService.java # Live call streaming gateway
+```
 
 ## Deployment, security and privacy
 
@@ -141,7 +258,7 @@ sawt-ai/                   (separate repo)
 
 ## Decision log
 
-The log contains twenty-six decisions: twenty-three are resolved, two are deferred (on-device runtime and armband hardware), and one is scheduled post-MVP.
+The log contains twenty-seven decisions: twenty-four are resolved, two are deferred (on-device runtime and armband hardware), and one is scheduled post-MVP.
 
 | #   | Decision                                             | Chosen                                                                                                            | Alternatives rejected                                   | Main reason                                                                                                                                                                                                                                  |
 | --- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -158,7 +275,7 @@ The log contains twenty-six decisions: twenty-three are resolved, two are deferr
 | 11  | Client API                                           | Streaming Protobuf (gRPC) for translation (`TranslateChunkRequest` signal-only); REST (OpenAPI) for accounts/sync | Unary REST for translation, JSON everywhere             | Minimizes latency during live signing while keeping CRUD and account endpoints simple and debuggable; translation inference relies exclusively on sensor signals without context hints                                                       |
 | 12  | Sync                                                 | Local-first, per-record, last-write-wins                                                                          | Manual snapshot, CRDT                                   | Single-user edits do not need more                                                                                                                                                                                                           |
 | 13  | Repositories                                         | Product monorepo + separate AI repo                                                                               | Single monorepo, polyrepo                               | Atomic contract changes without bloating the repo                                                                                                                                                                                            |
-| 14  | Build tool                                           | Gradle + just + buf (+ uv)                                                                                        | Bazel&#32;                                              | Native Android and Spring builds; low setup cost                                                                                                                                                                                             |
+| 14  | Build tool                                           | Gradle + task (Taskfile) + buf (+ uv)                                                                            | Bazel&#32;                                              | Native Android and Spring builds; low setup cost                                                                                                                                                                                             |
 | 15  | Data stores                                          | PostgreSQL + S3-compatible storage                                                                                | Postgres only, MongoDB                                  | Relational records, large blobs in object storage                                                                                                                                                                                            |
 | 16  | Deployment                                           | Docker Compose now, Kubernetes for production                                                                     | Kubernetes only                                         | Simple start, production path kept open                                                                                                                                                                                                      |
 | 17  | Text-to-speech                                       | On-device Android TTS + server neural TTS online                                                                  | On-device only, own model                               | Offline for F7, better voice online                                                                                                                                                                                                          |
@@ -171,3 +288,4 @@ The log contains twenty-six decisions: twenty-three are resolved, two are deferr
 | 24  | Text-to-sign reply (F10)                             | Deferred to Post-MVP                                                                                              | Avatar / video clips in v1                              | MVP focuses on core bidirectional translation, STT, and TTS; sign animation requires large linguistic dataset and 3D engine                                                                                                                  |
 | 25  | History export & filtering (F6)                      | On-device TXT/PDF generation and local storage filters                                                            | Cloud-rendered PDF, server-side filtering               | Works fully offline; zero personal transcript data leaves device during export                                                                                                                                                               |
 | 26  | Live phone call sign-to-voice (F11)                  | Android Telecom / `InCallService` with direct telephony audio uplink injection                                    | Speakerphone acoustic relay, 3rd-party human relay      | Direct digital audio injection guarantees pristine voice quality and privacy on normal phone calls without third-party interpreters. Android third-party audio injection into cellular calls: not considered yet (feasibility not assessed). |
+| 27  | Backend API Architecture                             | Vertical Slice Architecture (`com.sawt.<slice>`)                                                                  | Traditional Layered Architecture (Controllers/Services/Repositories) | Maximizes feature cohesion, eliminates cross-layer file sprawl, keeps changes localized to single slices, and fits incremental phase-by-phase delivery. |

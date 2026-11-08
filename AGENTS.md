@@ -68,3 +68,29 @@ Sawt is an early-stage monorepo skeleton. The app and infrastructure directories
 - `firmware/`: Wearable-device firmware work.
 - `infra/`: Local and deployment infrastructure.
 - `libs/`: Shared native libraries, including signal preprocessing.
+
+---
+
+## 5. Backend API Architecture (`apps/api`) – Vertical Slice Architecture
+
+The Spring Boot API (`apps/api`) strictly adheres to **Vertical Slice Architecture** (feature/slice-based packaging) instead of traditional horizontal layered packaging:
+
+- **No Global Layer Dumps**: Never create root-level technical buckets like `com.sawt.controllers`, `com.sawt.services`, `com.sawt.repositories`, or `com.sawt.models`.
+- **Feature Slices (`com.sawt.<slice>`)**: Every business domain/capability lives in its own self-contained package cutting across all technical concerns (HTTP/gRPC endpoints, service/command handlers, JPA entities, Spring Data repositories, DTOs, and validation):
+  - `com.sawt.auth`: Authentication, token issuance/rotation, password management, OAuth2 integration.
+  - `com.sawt.user`: User profiles, onboarding progression, and account state.
+  - `com.sawt.sync`: Local-first sync engine, tombstones, and conflict resolution (Phase 2).
+  - `com.sawt.translation`: Streaming translation gRPC gateway, session management, and metrics (Phase 3).
+  - `com.sawt.speech`: Speech-to-Text and Text-to-Speech endpoints (Phase 4).
+  - `com.sawt.backup`: E2EE encrypted backups and consent management (Phase 5).
+  - `com.sawt.dictionary`: Sign dictionary and video delivery (Phase 6).
+- **Shared Infrastructure (`com.sawt.common`)**: Reserved strictly for cross-cutting technical concerns and shared kernels:
+  - `com.sawt.common.security`: Spring Security configuration, JWT filters, authentication entry points.
+  - `com.sawt.common.exception`: Global exception handler (`@ControllerAdvice`), standardized `ErrorResponse` envelope.
+  - `com.sawt.common.config`: Cross-cutting Spring configs (JPA Auditing, Redis, WebMvc/CORS).
+  - `com.sawt.common.audit`: Centralized audit logging infrastructure.
+- **Inter-Slice Communication**:
+  - High cohesion within each slice, loose coupling between slices.
+  - A slice must never reach into another slice's private JPA repositories or internal database entities.
+  - Inter-slice coordination must use explicit public service methods, internal Spring application events, or shared IDs.
+- **Testing**: Test at the slice level (e.g. slice integration tests using `@WebMvcTest`, `@DataJpaTest`, or full `@SpringBootTest` focused on the feature slice).

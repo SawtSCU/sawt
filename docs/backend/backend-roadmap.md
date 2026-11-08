@@ -1,5 +1,21 @@
 ﻿# Sawt – Backend Plan
 
+## Architecture Baseline: Vertical Slice Architecture
+
+The backend API (`apps/api`) implements **Vertical Slice Architecture**. Instead of splitting features across global technical layers (`controllers`, `services`, `repositories`), each roadmap phase contributes or extends self-contained feature slices under `com.sawt.<slice>`:
+
+- **Slice Structure**: Each feature slice contains its own controllers/endpoints, business logic/services, DTOs, domain models, and repositories.
+- **Shared Kernel (`com.sawt.common`)**: Cross-cutting concerns only (Security, JWT, Exception handling, Auditing, Configurations).
+- **Phase Mapping**:
+  - **Phase 1 (`V1`)**: `com.sawt.auth` (Authentication & Tokens), `com.sawt.user` (Profiles & Onboarding), and `com.sawt.common` (Security, Global Exceptions, Auditing).
+  - **Phase 2 (`V2`)**: `com.sawt.sync` (Local-first LWW sync, tombstones) and `com.sawt.account` (Export & GDPR erasure).
+  - **Phase 3 (`V3`)**: `com.sawt.translation` (Streaming gRPC translation gateway, session manager, metrics).
+  - **Phase 4 (`V4`)**: `com.sawt.speech` (STT & TTS endpoints) and `com.sawt.model` (Signed model manifest delivery).
+  - **Phase 5 (`V5`)**: `com.sawt.backup` (E2EE zero-knowledge cloud backups) and `com.sawt.consent` (Training consent toggles).
+  - **Phase 6 (`V6`)**: `com.sawt.dictionary` (Sign language dictionary), `com.sawt.call` (In-call streaming), and `com.sawt.notification` (FCM push).
+
+---
+
 ## Phase 1 – Accounts, Auth & Onboarding (`V1`)
 
 **Goal:** Stand up the Spring Boot API + PostgreSQL foundation, create the root `users` entity that all later tables reference, and unblock the Mobile team's Signup → Phone/Language → 4-Step Setup flow.
