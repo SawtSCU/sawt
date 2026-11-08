@@ -15,7 +15,7 @@ includes:
     dir: apps/model-worker
 
 vars:
-  COMPOSE_FILE: infra/docker-compose.yml
+  COMPOSE_FILE: infra/docker-compose.yaml
 
 tasks:
   default:
@@ -23,11 +23,6 @@ tasks:
     cmds:
       - task --list
     silent: true
-
-  # ---------- one-time setup ----------
-  wrapper:
-    desc: Generate Gradle wrappers for api and android (one time, needs Gradle installed)
-    deps: [api:wrapper, android:wrapper]
 
   # ---------- build / test / lint (development) ----------
   # NOTE: worker:* is not part of these yet - add it once apps/model-worker is scaffolded.
