@@ -1,41 +1,43 @@
-version: '3'
+version: "3"
 
 vars:
-  GRADLEW: '{{if eq OS "windows"}}{{.ROOT_DIR}}\gradlew.bat{{else}}{{.ROOT_DIR}}/gradlew{{end}}'
+  # Tasks run with dir=ROOT_DIR. On Windows Task's embedded shell cannot resolve gradlew.bat
+  # on its own, so delegate to cmd.exe (%CD% expands to the root dir).
+  GRADLEW: '{{if eq OS "windows"}}cmd.exe /c %CD%\\gradlew.bat{{else}}./gradlew{{end}}'
 
 tasks:
   build:
     desc: Build the Spring Boot API
-    dir: '{{.ROOT_DIR}}'
+    dir: "{{.ROOT_DIR}}"
     cmds:
-      - '{{.GRADLEW}} :apps:api:build -x test'
+      - "{{.GRADLEW}} :apps:api:build -x test"
 
   test:
     desc: Run API tests
-    dir: '{{.ROOT_DIR}}'
+    dir: "{{.ROOT_DIR}}"
     cmds:
-      - '{{.GRADLEW}} :apps:api:test'
+      - "{{.GRADLEW}} :apps:api:test"
 
   lint:
     desc: Run API checks
-    dir: '{{.ROOT_DIR}}'
+    dir: "{{.ROOT_DIR}}"
     cmds:
-      - '{{.GRADLEW}} :apps:api:check -x test'
+      - "{{.GRADLEW}} :apps:api:check -x test"
 
   run:
     desc: Run the API locally (needs Postgres + Redis, see `task infra` at the root)
-    dir: '{{.ROOT_DIR}}'
+    dir: "{{.ROOT_DIR}}"
     cmds:
-      - '{{.GRADLEW}} :apps:api:bootRun'
+      - "{{.GRADLEW}} :apps:api:bootRun"
 
   clean:
     desc: Delete API build output
-    dir: '{{.ROOT_DIR}}'
+    dir: "{{.ROOT_DIR}}"
     cmds:
-      - '{{.GRADLEW}} :apps:api:clean'
+      - "{{.GRADLEW}} :apps:api:clean"
 
   docker:
     desc: Build the API Docker image (sawt-api:dev)
-    dir: '{{.ROOT_DIR}}'
+    dir: "{{.ROOT_DIR}}"
     cmds:
       - docker build -f apps/api/Dockerfile -t sawt-api:dev .

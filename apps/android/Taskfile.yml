@@ -1,7 +1,9 @@
 version: '3'
 
 vars:
-  GRADLEW: '{{if eq OS "windows"}}{{.ROOT_DIR}}\gradlew.bat{{else}}{{.ROOT_DIR}}/gradlew{{end}}'
+  # Tasks run with dir=ROOT_DIR. On Windows Task's embedded shell cannot resolve gradlew.bat
+  # on its own, so delegate to cmd.exe (%CD% expands to the root dir).
+  GRADLEW: '{{if eq OS "windows"}}cmd.exe /c %CD%\\gradlew.bat{{else}}./gradlew{{end}}'
 
 tasks:
   build:
