@@ -1,9 +1,28 @@
 spring:
   application:
     name: sawt-api
-
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/sawt}
+    username: ${DB_USER:sawt}
+    password: ${DB_PASSWORD:sawt}
+  jpa:
+    open-in-view: false # disables Open Session in View (OSIV) in Spring Boot.
+    hibernate:
+      ddl-auto: validate # Hibernate validates schema without creating or modifying it
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    validate-on-migrate: true # Checks applied migration checksums
+    baseline-on-migrate: true # allows Flyway to initialize version control on an existing database without wiping data.
 server:
   port: 8080
+
+sawt:
+  jwt:
+    issuer: ${JWT_ISSUER:sawt-api}
+    audience: ${JWT_AUDIENCE:sawt-clients}
+    access-token-ttl-seconds: ${JWT_ACCESS_TTL:900}
+    secret: ${JWT_SECRET:dev-only-super-secret-key-at-least-32-bytes-long!}
 
 management:
   endpoints:
