@@ -25,14 +25,14 @@ class UserServiceTest {
     @Test
     @DisplayName("Should create user, profile with default avatar, and setup_progress at CONNECTION")
     void shouldCreateAccountAndInitializeProfileAndSetup() {
-        boolean created = userService.createAccountIfNotExists(
+        Optional<UUID> createdUserId = userService.createAccountIfNotExists(
                 "Omar",
                 "Ahmed",
                 "Omar@Example.com",
                 "$argon2id$v=19$m=65536,t=3,p=1$dummyhash"
         );
 
-        assertThat(created).isTrue();
+        assertThat(createdUserId).isPresent();
 
         Optional<UserCredentialsView> creds = userService.findCredentialsByEmail("omar@example.com");
         assertThat(creds).isPresent();
@@ -47,12 +47,12 @@ class UserServiceTest {
     }
 
     @Test
-    @DisplayName("Should return false when email already exists (case-insensitive)")
+    @DisplayName("Should return empty when email already exists (case-insensitive)")
     void shouldNotCreateDuplicateAccount() {
         userService.createAccountIfNotExists("Omar", "Ahmed", "dup@example.com", "hash1");
-        boolean secondAttempt = userService.createAccountIfNotExists("Other", "Name", "DUP@example.com", "hash2");
+        Optional<UUID> secondAttempt = userService.createAccountIfNotExists("Other", "Name", "DUP@example.com", "hash2");
 
-        assertThat(secondAttempt).isFalse();
+        assertThat(secondAttempt).isEmpty();
     }
 
     @Test

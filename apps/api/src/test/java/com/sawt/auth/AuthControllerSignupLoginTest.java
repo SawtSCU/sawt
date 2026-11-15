@@ -1,6 +1,7 @@
 package com.sawt.auth;
 
 import com.sawt.common.security.RequestIdFilter;
+import com.sawt.user.UserService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,9 @@ class AuthControllerSignupLoginTest {
 
     @Autowired
     private RequestIdFilter requestIdFilter;
+
+    @Autowired
+    private UserService userService;
 
     private MockMvc mockMvc;
 
@@ -122,6 +126,9 @@ class AuthControllerSignupLoginTest {
                         .content(signupBody))
                 .andExpect(status().isCreated());
 
+        UUID userId = userService.findCredentialsByEmail("login@example.com").orElseThrow().userId();
+        userService.markEmailVerified(userId);
+
         String loginBody = """
                 {
                   "email": "login@example.com",
@@ -161,6 +168,9 @@ class AuthControllerSignupLoginTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(signupBody))
                 .andExpect(status().isCreated());
+
+        UUID userId = userService.findCredentialsByEmail("wrongpass@example.com").orElseThrow().userId();
+        userService.markEmailVerified(userId);
 
         String loginBody = """
                 {

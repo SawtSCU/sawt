@@ -14,6 +14,9 @@ spring:
     locations: classpath:db/migration
     validate-on-migrate: true # Checks applied migration checksums
     baseline-on-migrate: true # allows Flyway to initialize version control on an existing database without wiping data.
+  mail:
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
 server:
   servlet:
     context-path: /api/v1

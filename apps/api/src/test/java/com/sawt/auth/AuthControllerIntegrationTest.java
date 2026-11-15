@@ -1,6 +1,7 @@
 package com.sawt.auth;
 
 import com.sawt.common.security.RequestIdFilter;
+import com.sawt.user.UserService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -33,6 +34,9 @@ class AuthControllerIntegrationTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private UserService userService;
+
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -63,6 +67,9 @@ class AuthControllerIntegrationTest {
                                 """.formatted(email)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.email").value(email));
+
+        UUID userId = userService.findCredentialsByEmail(email).orElseThrow().userId();
+        userService.markEmailVerified(userId);
 
         // 2. Login
         MvcResult loginResult = mockMvc.perform(post("/api/v1/auth/login")

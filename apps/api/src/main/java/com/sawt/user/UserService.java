@@ -40,7 +40,7 @@ public class UserService {
     }
 
     @Transactional
-    public boolean createAccountIfNotExists(
+    public Optional<UUID> createAccountIfNotExists(
             String firstName,
             String lastName,
             String rawEmail,
@@ -48,7 +48,7 @@ public class UserService {
     ) {
         String normalizedEmail = normalizeEmail(rawEmail);
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
-            return false;
+            return Optional.empty();
         }
 
         UUID userId = UUID.randomUUID();
@@ -62,7 +62,7 @@ public class UserService {
         SetupProgress setupProgress = new SetupProgress(userId);
         setupProgressRepository.save(setupProgress);
 
-        return true;
+        return Optional.of(userId);
     }
 
     @Transactional(readOnly = true)
@@ -191,6 +191,22 @@ public class UserService {
                         progress.getPhoneCompatibilityCompletedAt()
                 )
         );
+    }
+
+    @Transactional
+    public void markEmailVerified(UUID userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalStateException("User not found: " + userId));
+        user.markEmailVerified(Instant.now());
+        userRepository.save(user);
+    }
+
+    @Transactional
+    public void updatePassword(UUID userId, String newPasswordHash) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalStateException("User not found: " + userId));
+        user.updatePasswordHash(newPasswordHash);
+        userRepository.save(user);
     }
 
     private static String normalizeEmail(String email) {

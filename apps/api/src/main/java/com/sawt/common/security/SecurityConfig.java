@@ -27,37 +27,36 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         return http
-            .csrf(AbstractHttpConfigurer::disable)
-            .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .authorizeHttpRequests(auth -> auth
-                .requestMatchers(
-                    "/actuator/health",
-                    "/actuator/info",
-                    "/api/v1/auth/signup",
-                    "/api/v1/auth/login",
-                    "/api/v1/auth/refresh",
-                    "/api/v1/auth/verify-email",
-                    "/api/v1/auth/resend-verification",
-                    "/api/v1/auth/forgot-password",
-                    "/api/v1/auth/reset-password"
-                ).permitAll()
-                .requestMatchers(
-                    "/api/v1/auth/logout",
-                    "/api/v1/me",
-                    "/api/v1/users/me/**"
-                ).authenticated()
-                .anyRequest().denyAll()
-            )
-            .oauth2ResourceServer(oauth2 -> oauth2
-                .jwt(jwt -> {})
-                .authenticationEntryPoint(customAuthEntryPoint())
-                .accessDeniedHandler(customAccessDeniedHandler())
-            )
-            .exceptionHandling(ex -> ex
-                .authenticationEntryPoint(customAuthEntryPoint())
-                .accessDeniedHandler(customAccessDeniedHandler())
-            )
-            .build();
+                .csrf(AbstractHttpConfigurer::disable)
+                .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(
+                                "/actuator/health",
+                                "/actuator/info",
+                                "/api/v1/auth/signup",
+                                "/api/v1/auth/login",
+                                "/api/v1/auth/refresh",
+                                "/api/v1/auth/verify-email",
+                                "/api/v1/auth/resend-verification",
+                                "/api/v1/auth/forgot-password",
+                                "/api/v1/auth/reset-password",
+                                "/api/v1/auth/test-public")
+                        .permitAll()
+                        .requestMatchers(
+                                "/api/v1/auth/logout",
+                                "/api/v1/me",
+                                "/api/v1/users/me/**")
+                        .authenticated()
+                        .anyRequest().denyAll())
+                .oauth2ResourceServer(oauth2 -> oauth2
+                        .jwt(jwt -> {
+                        })
+                        .authenticationEntryPoint(customAuthEntryPoint())
+                        .accessDeniedHandler(customAccessDeniedHandler()))
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint(customAuthEntryPoint())
+                        .accessDeniedHandler(customAccessDeniedHandler()))
+                .build();
     }
 
     private AuthenticationEntryPoint customAuthEntryPoint() {
@@ -67,10 +66,9 @@ public class SecurityConfig {
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
 
             ErrorResponse error = new ErrorResponse(
-                "UNAUTHORIZED",
-                "Full authentication is required to access this resource.",
-                requestId
-            );
+                    "UNAUTHORIZED",
+                    "Full authentication is required to access this resource.",
+                    requestId);
             response.getWriter().write(objectMapper.writeValueAsString(error));
         };
     }

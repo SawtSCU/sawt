@@ -1,13 +1,17 @@
 package com.sawt.auth;
 
 import com.sawt.auth.dto.AuthSuccessResponse;
+import com.sawt.auth.dto.ForgotPasswordRequest;
 import com.sawt.auth.dto.LoginRequest;
 import com.sawt.auth.dto.LogoutRequest;
 import com.sawt.auth.dto.MessageResponse;
 import com.sawt.auth.dto.RefreshTokenRequest;
 import com.sawt.auth.dto.RefreshTokenResponse;
+import com.sawt.auth.dto.ResendVerificationRequest;
+import com.sawt.auth.dto.ResetPasswordRequest;
 import com.sawt.auth.dto.SignupRequest;
 import com.sawt.auth.dto.SignupResponse;
+import com.sawt.auth.dto.VerifyEmailRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -36,6 +40,16 @@ public class AuthController {
         return authService.signup(request);
     }
 
+    @PostMapping("/verify-email")
+    public MessageResponse verifyEmail(@Valid @RequestBody VerifyEmailRequest request) {
+        return authService.verifyEmail(request);
+    }
+
+    @PostMapping("/resend-verification")
+    public MessageResponse resendVerification(@Valid @RequestBody ResendVerificationRequest request) {
+        return authService.resendVerification(request);
+    }
+
     @PostMapping("/login")
     public AuthSuccessResponse login(@Valid @RequestBody LoginRequest request) {
         return authService.login(request);
@@ -53,5 +67,15 @@ public class AuthController {
     ) {
         UUID userId = UUID.fromString(jwt.getSubject());
         return authService.logout(userId, request);
+    }
+
+    @PostMapping("/forgot-password")
+    public MessageResponse forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+        return authService.forgotPassword(request);
+    }
+
+    @PostMapping("/reset-password")
+    public MessageResponse resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+        return authService.resetPassword(request);
     }
 }

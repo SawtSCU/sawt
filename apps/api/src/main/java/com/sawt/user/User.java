@@ -60,4 +60,13 @@ class User {
     String getEmail() { return email; }
     String getPasswordHash() { return passwordHash; }
     boolean isEmailVerified() { return emailVerified; }
+
+    void markEmailVerified(Instant now) {
+        this.emailVerified = true;
+        this.emailVerifiedAt = now;
+    }
+
+    void updatePasswordHash(String newPasswordHash) {
+        this.passwordHash = newPasswordHash;
+    }
 }
