@@ -55,18 +55,18 @@
 
 - [ ] **Implement the user & onboarding vertical slice (`com.sawt.user`)**
   - [x] Implement `User`, `UserProfile`, `SetupProgress`, and `Device` JPA entities and repositories in `com.sawt.user`.
-  - [ ] Implement `UserService` and `OnboardingService` enforcing the 4-step setup progression.
-  - [ ] Add `UserController` exposing `PATCH /api/v1/me`, `PATCH /api/v1/users/me/onboarding-profile`, and `PATCH /api/v1/users/me/setup-status`.
-  - [ ] Require authentication, deriving the user from the JWT.
-  - [ ] Validate profile data and reject skipped or out-of-order setup steps.
+  - [x] Implement `UserService` and `OnboardingService` enforcing the 4-step setup progression.
+  - [x] Add `UserController` exposing `PATCH /api/v1/me`, `PATCH /api/v1/users/me/onboarding-profile`, and `PATCH /api/v1/users/me/setup-status`.
+  - [x] Require authentication, deriving the user from the JWT.
+  - [x] Validate profile data and reject skipped or out-of-order setup steps.
 
 - [ ] **Verify the Phase 1 exit criteria**
   - [x] Cover registration and login.
   - [x] Verify password hashing.
   - [x] Verify token refresh, rotation, and revocation.
   - [ ] Cover email verification and password recovery.
-  - [ ] Cover authenticated profile updates (`PATCH /api/v1/me`).
-  - [ ] Cover valid and invalid setup progression.
+  - [x] Cover authenticated profile updates (`PATCH /api/v1/me`).
+  - [x] Cover valid and invalid setup progression.
   - [ ] Verify the end-to-end flow: signup → profile/language → all four setup steps → login on another session → revoke/rotate refresh tokens.
 
 - [ ] **Update project docs and task status**
