@@ -7,6 +7,6 @@ CREATE TABLE user_profiles (
     arabic_audio_language VARCHAR(16),
     sign_language_dialect VARCHAR(32),
     interface_language    VARCHAR(8),
-    updated_at            TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at            TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_user_profiles_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
