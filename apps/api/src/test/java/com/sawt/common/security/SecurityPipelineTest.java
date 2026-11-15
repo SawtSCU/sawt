@@ -65,8 +65,8 @@ class SecurityPipelineTest {
 
         record DummyRequest(@NotBlank(message = "Field name cannot be blank") String name) {}
 
-        @PostMapping("/api/v1/auth/signup")
-        public Map<String, String> publicSignup(@RequestBody @Valid DummyRequest req) {
+        @PostMapping("/api/v1/auth/forgot-password")
+        public Map<String, String> publicForgotPassword(@RequestBody @Valid DummyRequest req) {
             return Map.of("status", "ok");
         }
 
@@ -84,7 +84,7 @@ class SecurityPipelineTest {
     @Test
     @DisplayName("Public endpoint should allow unauthenticated access")
     void publicEndpointAllowsUnauthenticatedAccess() throws Exception {
-        mockMvc.perform(post("/api/v1/auth/signup")
+        mockMvc.perform(post("/api/v1/auth/forgot-password")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"test\"}"))
             .andExpect(status().isOk())
@@ -117,7 +117,7 @@ class SecurityPipelineTest {
     @Test
     @DisplayName("Invalid request body should return 400 VALIDATION_FAILED with field details")
     void invalidRequestBodyReturnsValidationFailed() throws Exception {
-        mockMvc.perform(post("/api/v1/auth/signup")
+        mockMvc.perform(post("/api/v1/auth/forgot-password")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"\"}"))
             .andExpect(status().isBadRequest())

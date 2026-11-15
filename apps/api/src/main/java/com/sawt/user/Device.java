@@ -1,0 +1,66 @@
+package com.sawt.user;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import org.springframework.data.annotation.CreatedDate;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(name = "devices")
+class Device {
+
+    @Id
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @Column(name = "user_id", nullable = false, updatable = false)
+    private UUID userId;
+
+    @Column(name = "device_id", nullable = false, updatable = false)
+    private UUID deviceId;
+
+    @Column(name = "platform", nullable = false, length = 16)
+    private String platform;
+
+    @Column(name = "name", length = 120)
+    private String name;
+
+    @Column(name = "push_token", length = 512)
+    private String pushToken;
+
+    @Column(name = "last_seen_at", nullable = false)
+    private Instant lastSeenAt;
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    @CreatedDate
+    private Instant createdAt;
+
+    protected Device() {}
+
+    Device(UUID id, UUID userId, UUID deviceId, String platform, String name, String pushToken) {
+        Instant now = Instant.now();
+        this.id = id;
+        this.userId = userId;
+        this.deviceId = deviceId;
+        this.platform = platform;
+        this.name = name;
+        this.pushToken = pushToken;
+        this.lastSeenAt = now;
+        this.createdAt = now;
+    }
+
+    void updateActivity(String platform, String name, String pushToken) {
+        this.platform = platform;
+        this.name = name;
+        this.pushToken = pushToken;
+        this.lastSeenAt = Instant.now();
+    }
+
+    UUID getId() { return id; }
+    UUID getUserId() { return userId; }
+    UUID getDeviceId() { return deviceId; }
+}
