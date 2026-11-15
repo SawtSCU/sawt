@@ -59,14 +59,14 @@ class SecurityPipelineTest {
             .build();
     }
 
-    // Dummy test endpoints mapping to permitted and protected paths
+    // Dummy test endpoints mapping under existing allowed path pattern /api/v1/users/me/**
     @RestController
     static class TestEndpointController {
 
         record DummyRequest(@NotBlank(message = "Field name cannot be blank") String name) {}
 
-        @PostMapping("/api/v1/auth/test-public")
-        public Map<String, String> publicForgotPassword(@RequestBody @Valid DummyRequest req) {
+        @PostMapping("/api/v1/users/me/validate-test")
+        public Map<String, String> validateTest(@RequestBody @Valid DummyRequest req) {
             return Map.of("status", "ok");
         }
 
@@ -84,11 +84,8 @@ class SecurityPipelineTest {
     @Test
     @DisplayName("Public endpoint should allow unauthenticated access")
     void publicEndpointAllowsUnauthenticatedAccess() throws Exception {
-        mockMvc.perform(post("/api/v1/auth/test-public")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"test\"}"))
+        mockMvc.perform(get("/actuator/health"))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.status").value("ok"))
             .andExpect(header().exists("X-Request-Id"));
     }
 
@@ -117,7 +114,11 @@ class SecurityPipelineTest {
     @Test
     @DisplayName("Invalid request body should return 400 VALIDATION_FAILED with field details")
     void invalidRequestBodyReturnsValidationFailed() throws Exception {
-        mockMvc.perform(post("/api/v1/auth/test-public")
+        UUID userId = UUID.randomUUID();
+        String token = jwtService.issueAccessToken(userId);
+
+        mockMvc.perform(post("/api/v1/users/me/validate-test")
+                .header("Authorization", "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"\"}"))
             .andExpect(status().isBadRequest())
