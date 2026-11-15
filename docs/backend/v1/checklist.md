@@ -47,7 +47,7 @@
 
 - [ ] **Implement the authentication vertical slice (`com.sawt.auth`)**
   - [ ] Implement `RefreshToken` and `OneTimeToken` JPA entities and repositories in `com.sawt.auth`.
-  - [ ] Implement `AuthService` and `TokenService` with atomic rotating opaque refresh tokens (hashed) and revocation.
+  - [x] Implement `AuthService` and `TokenService` with atomic rotating opaque refresh tokens (hashed) and revocation.
   - [ ] Add `AuthController` exposing signup, login, refresh, logout, email verification, resend verification, forgot-password, and reset-password endpoints with slice DTOs (Google sign-in deferred to post-V1).
   - [ ] Provide a development mail-capture option for email-dependent flows.
   - [ ] Define production email delivery.
@@ -63,7 +63,7 @@
 - [ ] **Verify the Phase 1 exit criteria**
   - [x] Cover registration and login.
   - [x] Verify password hashing.
-  - [ ] Verify token refresh, rotation, and revocation.
+  - [x] Verify token refresh, rotation, and revocation.
   - [ ] Cover email verification and password recovery.
   - [ ] Cover authenticated profile updates (`PATCH /api/v1/me`).
   - [ ] Cover valid and invalid setup progression.
