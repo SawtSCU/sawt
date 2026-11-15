@@ -92,6 +92,12 @@ public class UserService {
     }
 
     @Transactional(readOnly = true)
+    public Optional<UUID> findInternalDeviceId(UUID userId, UUID clientDeviceId) {
+        return deviceRepository.findByUserIdAndDeviceId(userId, clientDeviceId)
+                .map(Device::getId);
+    }
+
+    @Transactional(readOnly = true)
     public UserSummaryDto getUserSummary(UUID userId) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalStateException("User not found: " + userId));
