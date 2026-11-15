@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/auth")
+@RequestMapping("/api/v1/auth")
 public class AuthController {
 
     private final AuthService authService;
@@ -29,7 +29,8 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public AuthSuccessResponse login(@Valid @RequestBody LoginRequest request) {
-        return authService.login(request);
+    public ResponseEntity<AuthSuccessResponse> login(@Valid @RequestBody LoginRequest request) {
+        AuthSuccessResponse response = authService.login(request);
+        return ResponseEntity.ok(response);
     }
 }
