@@ -1,14 +1,20 @@
 package com.sawt.user;
 
 import com.sawt.user.dto.DeviceRegistrationCommand;
+import com.sawt.user.dto.SetupStatusResponse;
 import com.sawt.user.dto.SetupStep;
+import com.sawt.user.dto.UpdateOnboardingProfileRequest;
+import com.sawt.user.dto.UpdateProfileRequest;
+import com.sawt.user.dto.UpdateSetupStatusRequest;
 import com.sawt.user.dto.UserCredentialsView;
+import com.sawt.user.dto.UserProfileResponse;
 import com.sawt.user.dto.UserSummaryDto;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -114,6 +120,76 @@ public class UserService {
                 user.getEmail(),
                 profile.getPictureUrl(),
                 setupStep
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public UserProfileResponse getProfile(UUID userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalStateException("User not found: " + userId));
+        UserProfile profile = userProfileRepository.findById(userId)
+                .orElseThrow(() -> new IllegalStateException("UserProfile not found: " + userId));
+        SetupStep setupStep = setupProgressRepository.findById(userId)
+                .map(SetupProgress::getCurrentStep)
+                .orElse(SetupStep.CONNECTION);
+
+        return new UserProfileResponse(
+                new UserProfileResponse.ProfileData(
+                        user.getId(),
+                        user.getEmail(),
+                        profile.getFirstName(),
+                        profile.getLastName(),
+                        profile.getPictureUrl(),
+                        profile.getArabicAudioLanguage(),
+                        profile.getSignLanguageDialect(),
+                        profile.getInterfaceLanguage(),
+                        setupStep
+                )
+        );
+    }
+
+    @Transactional
+    public UserProfileResponse updateProfile(UUID userId, UpdateProfileRequest request) {
+        UserProfile profile = userProfileRepository.findById(userId)
+                .orElseThrow(() -> new IllegalStateException("UserProfile not found: " + userId));
+
+        profile.updateNames(request.firstName(), request.lastName());
+        userProfileRepository.save(profile);
+
+        return getProfile(userId);
+    }
+
+    @Transactional
+    public UserProfileResponse updateOnboardingProfile(UUID userId, UpdateOnboardingProfileRequest request) {
+        UserProfile profile = userProfileRepository.findById(userId)
+                .orElseThrow(() -> new IllegalStateException("UserProfile not found: " + userId));
+
+        profile.updateOnboardingLanguages(
+                request.arabicAudioLanguage(),
+                request.signLanguageDialect(),
+                request.interfaceLanguage()
+        );
+        userProfileRepository.save(profile);
+
+        return getProfile(userId);
+    }
+
+    @Transactional
+    public SetupStatusResponse updateSetupStatus(UUID userId, UpdateSetupStatusRequest request) {
+        SetupProgress progress = setupProgressRepository.findById(userId)
+                .orElseThrow(() -> new IllegalStateException("SetupProgress not found: " + userId));
+
+        progress.completeStep(request.step(), Instant.now());
+        setupProgressRepository.save(progress);
+
+        return new SetupStatusResponse(
+                new SetupStatusResponse.SetupStatusData(
+                        progress.getCurrentStep(),
+                        progress.getConnectionCompletedAt(),
+                        progress.getCalibrationCompletedAt(),
+                        progress.getEmergencySetupCompletedAt(),
+                        progress.getPhoneCompatibilityCompletedAt()
+                )
         );
     }
 

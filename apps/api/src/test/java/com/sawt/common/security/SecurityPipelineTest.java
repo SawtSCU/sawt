@@ -70,7 +70,7 @@ class SecurityPipelineTest {
             return Map.of("status", "ok");
         }
 
-        @GetMapping("/api/v1/me")
+        @GetMapping("/api/v1/users/me/test-protected")
         public Map<String, Object> protectedMe(@AuthenticationPrincipal Jwt jwt) {
             return Map.of("userId", jwt.getSubject());
         }
@@ -108,7 +108,7 @@ class SecurityPipelineTest {
         UUID userId = UUID.randomUUID();
         String token = jwtService.issueAccessToken(userId);
 
-        mockMvc.perform(get("/api/v1/me")
+        mockMvc.perform(get("/api/v1/users/me/test-protected")
                 .header("Authorization", "Bearer " + token))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.userId").value(userId.toString()));

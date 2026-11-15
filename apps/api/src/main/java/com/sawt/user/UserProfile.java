@@ -2,15 +2,18 @@ package com.sawt.user;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import org.springframework.data.annotation.LastModifiedDate;
+import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.time.Instant;
 import java.util.UUID;
 
 @Entity
 @Table(name = "user_profiles")
+@EntityListeners(AuditingEntityListener.class)
 class UserProfile {
 
     @Id
@@ -48,6 +51,31 @@ class UserProfile {
         this.pictureUrl = pictureUrl;
         this.updatedAt = Instant.now();
     }
+
+    void updateNames(String firstName, String lastName) {
+        if (firstName != null && !firstName.isBlank()) {
+            this.firstName = firstName.trim();
+        }
+        if (lastName != null && !lastName.isBlank()) {
+            this.lastName = lastName.trim();
+        }
+    }
+
+    void updateOnboardingLanguages(String arabicAudioLanguage, String signLanguageDialect, String interfaceLanguage) {
+        if (arabicAudioLanguage != null && !arabicAudioLanguage.isBlank()) {
+            this.arabicAudioLanguage = arabicAudioLanguage.trim();
+        }
+        if (signLanguageDialect != null && !signLanguageDialect.isBlank()) {
+            this.signLanguageDialect = signLanguageDialect.trim();
+        }
+        if (interfaceLanguage != null && !interfaceLanguage.isBlank()) {
+            this.interfaceLanguage = interfaceLanguage.trim();
+        }
+    }
+
+    String getArabicAudioLanguage() { return arabicAudioLanguage; }
+    String getSignLanguageDialect() { return signLanguageDialect; }
+    String getInterfaceLanguage() { return interfaceLanguage; }
 
     UUID getUserId() { return userId; }
     String getFirstName() { return firstName; }

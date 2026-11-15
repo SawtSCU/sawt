@@ -10,12 +10,12 @@ import com.sawt.auth.dto.SignupRequest;
 import com.sawt.auth.dto.SignupResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
@@ -31,30 +31,27 @@ public class AuthController {
     }
 
     @PostMapping("/signup")
-    public ResponseEntity<SignupResponse> signup(@Valid @RequestBody SignupRequest request) {
-        SignupResponse response = authService.signup(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    @ResponseStatus(HttpStatus.CREATED)
+    public SignupResponse signup(@Valid @RequestBody SignupRequest request) {
+        return authService.signup(request);
     }
 
     @PostMapping("/login")
-    public ResponseEntity<AuthSuccessResponse> login(@Valid @RequestBody LoginRequest request) {
-        AuthSuccessResponse response = authService.login(request);
-        return ResponseEntity.ok(response);
+    public AuthSuccessResponse login(@Valid @RequestBody LoginRequest request) {
+        return authService.login(request);
     }
 
     @PostMapping("/refresh")
-    public ResponseEntity<RefreshTokenResponse> refresh(@Valid @RequestBody RefreshTokenRequest request) {
-        RefreshTokenResponse response = authService.refresh(request);
-        return ResponseEntity.ok(response);
+    public RefreshTokenResponse refresh(@Valid @RequestBody RefreshTokenRequest request) {
+        return authService.refresh(request);
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<MessageResponse> logout(
+    public MessageResponse logout(
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody LogoutRequest request
     ) {
         UUID userId = UUID.fromString(jwt.getSubject());
-        MessageResponse response = authService.logout(userId, request);
-        return ResponseEntity.ok(response);
+        return authService.logout(userId, request);
     }
 }
