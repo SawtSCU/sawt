@@ -15,34 +15,34 @@
   - [x] Store onboarding language preferences separately for Arabic audio, sign-language dialect, and interface language.
   - [x] Include `POST /api/v1/auth/resend-verification` and `PATCH /api/v1/me` in scope and contract.
 
-- [ ] **Design and migrate the seven Phase 1 tables**
-  - [ ] Define `users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, and `audit_log`.
-  - [ ] Add IDs, timestamps, uniqueness constraints, indexes, token expiry and revocation fields, and foreign keys.
-  - [ ] Use migrations as the schema source of truth.
+- [x] **Design and migrate the seven Phase 1 tables**
+  - [x] Define `users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, and `audit_log`.
+  - [x] Add IDs, timestamps, uniqueness constraints, indexes, token expiry and revocation fields, and foreign keys.
+  - [x] Use migrations as the schema source of truth.
 
 - [x] **Document the API contract**
   - [x] Add the Phase 1 routes and schemas to OpenAPI.
   - [x] Add request examples and error responses.
   - [x] Treat the contract as the mobile team’s integration target.
 
-- [ ] **Scaffold `apps/api` with Vertical Slice Architecture**
-  - [ ] Create a Spring Boot Java service with Spring Web, Spring Security, OAuth2 resource server/JWT support, validation, Spring Data JPA, PostgreSQL, and database migrations.
-  - [ ] Organize packages by feature slice (`com.sawt.auth`, `com.sawt.user`, `com.sawt.common`) instead of technical layers.
-  - [ ] Add local configuration and environment-variable-based secrets.
-  - [ ] Do not commit signing keys or passwords.
-  - [ ] Keep the existing Taskfile’s build, test, lint, and run commands working.
+- [x] **Scaffold `apps/api` with Vertical Slice Architecture**
+  - [x] Create a Spring Boot Java service with Spring Web, Spring Security, OAuth2 resource server/JWT support, validation, Spring Data JPA, PostgreSQL, and database migrations.
+  - [x] Organize packages by feature slice (`com.sawt.auth`, `com.sawt.user`, `com.sawt.common`) instead of technical layers.
+  - [x] Add local configuration and environment-variable-based secrets.
+  - [x] Do not commit signing keys or passwords.
+  - [x] Keep the existing Taskfile’s build, test, lint, and run commands working.
 
-- [ ] **Set up local infrastructure**
-  - [ ] Add PostgreSQL to the development Docker Compose setup.
-  - [ ] Configure the API to connect to PostgreSQL.
-  - [ ] Add a health endpoint and migration-on-startup behavior.
-  - [ ] Use local HTTP for development.
-  - [ ] Require HTTPS/TLS 1.3 at the deployment proxy for production.
+- [x] **Set up local infrastructure**
+  - [x] Add PostgreSQL to the development Docker Compose setup.
+  - [x] Configure the API to connect to PostgreSQL.
+  - [x] Add a health endpoint and migration-on-startup behavior.
+  - [x] Use local HTTP for development.
+  - [x] Require HTTPS/TLS 1.3 at the deployment proxy for production.
 
 - [ ] **Build the shared security & infrastructure kernel (`com.sawt.common`)**
-  - [ ] Implement Spring Security configuration (`SecurityFilterChain`) and CORS setup in `common.config`.
-  - [ ] Implement Argon2id password hashing and JWT token handling/validation in `common.security`.
-  - [ ] Implement global exception handling (`@ControllerAdvice`) and standardized `ErrorResponse` in `common.exception`.
+  - [x] Implement Spring Security configuration (`SecurityFilterChain`) and CORS setup in `common.config`.
+  - [x] Implement Argon2id password hashing and JWT token handling/validation in `common.security`.
+  - [x] Implement global exception handling (`@ControllerAdvice`) and standardized `ErrorResponse` in `common.exception`.
   - [ ] Configure rate limiting (Bucket4j/Redis) and security audit event logging in `common.audit`.
 
 - [ ] **Implement the authentication vertical slice (`com.sawt.auth`)**
@@ -54,15 +54,15 @@
   - [ ] Ensure forgot-password responses do not reveal whether an account exists.
 
 - [ ] **Implement the user & onboarding vertical slice (`com.sawt.user`)**
-  - [ ] Implement `User`, `UserProfile`, `SetupProgress`, and `Device` JPA entities and repositories in `com.sawt.user`.
+  - [x] Implement `User`, `UserProfile`, `SetupProgress`, and `Device` JPA entities and repositories in `com.sawt.user`.
   - [ ] Implement `UserService` and `OnboardingService` enforcing the 4-step setup progression.
   - [ ] Add `UserController` exposing `PATCH /api/v1/me`, `PATCH /api/v1/users/me/onboarding-profile`, and `PATCH /api/v1/users/me/setup-status`.
   - [ ] Require authentication, deriving the user from the JWT.
   - [ ] Validate profile data and reject skipped or out-of-order setup steps.
 
 - [ ] **Verify the Phase 1 exit criteria**
-  - [ ] Cover registration and login.
-  - [ ] Verify password hashing.
+  - [x] Cover registration and login.
+  - [x] Verify password hashing.
   - [ ] Verify token refresh, rotation, and revocation.
   - [ ] Cover email verification and password recovery.
   - [ ] Cover authenticated profile updates (`PATCH /api/v1/me`).
