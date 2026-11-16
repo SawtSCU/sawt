@@ -18,9 +18,7 @@ spring:
     host: ${MAIL_HOST:localhost}
     port: ${MAIL_PORT:1025}
 server:
-  servlet:
-    context-path: /api/v1
-  port: 8080
+  port: ${SERVER_PORT:8080}
 
 sawt:
   jwt:

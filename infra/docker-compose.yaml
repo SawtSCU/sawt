@@ -1,4 +1,4 @@
-# Local development stack: Postgres + Redis + the Spring Boot API.
+# Local development stack: Postgres + Redis + Mailpit + the Spring Boot API.
 # Run from the repo root:  task compose   (or: docker compose -f infra/docker-compose.yaml up -d --build)
 # Every value has a dev default, so it works without a .env file.
 # To override, copy infra/.env.example to infra/.env.
@@ -36,6 +36,18 @@ services:
       timeout: 3s
       retries: 10
 
+  mailpit:
+    image: axllent/mailpit:v1.22
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   api:
     build:
       context: ..
@@ -47,12 +59,16 @@ services:
       DB_PASSWORD: ${POSTGRES_PASSWORD:-sawt}
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      MAIL_HOST: mailpit
+      MAIL_PORT: "1025"
     ports:
       - "${API_PORT:-8080}:8080"
     depends_on:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      mailpit:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
