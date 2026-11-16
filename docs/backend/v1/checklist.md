@@ -39,17 +39,21 @@
   - [x] Use local HTTP for development.
   - [x] Require HTTPS/TLS 1.3 at the deployment proxy for production.
 
-- [x] **Build the shared security & infrastructure kernel (`com.sawt.common`)**
-  - [x] Implement Spring Security configuration (`SecurityFilterChain`) and CORS setup in `common.config`.
-  - [x] Implement Argon2id password hashing and JWT token handling/validation in `common.security`.
+- [ ] **Build the shared security & infrastructure kernel (`com.sawt.common`)**
+  - [x] Implement Spring Security configuration (`SecurityFilterChain`) in `common.security`.
+  - [ ] Configure CORS (`CorsConfigurationSource` / `.cors(...)` in `SecurityConfig`).
+  - [x] Implement Argon2id password hashing and HS256 JWT token handling/validation in `common.security`.
+  - [ ] Migrate JWT signing from HS256 to asymmetric signing (`RS256` or `ES256`) with key rotation support (per `decisions-and-flows.md`).
   - [x] Implement global exception handling (`@ControllerAdvice`) and standardized `ErrorResponse` in `common.exception`.
-  - [x] Configure rate limiting (Bucket4j/Redis) and hardened security audit event logging in `common.audit` (fail-closed auth events, `REQUIRES_NEW` for `LOGIN_FAILED`/`RATE_LIMIT_EXCEEDED`, secret redaction, 90-day retention).
+  - [x] Configure in-memory Bucket4j rate limiting (`RateLimitFilter`) and hardened security audit event logging in `common.audit` (fail-closed auth events, `REQUIRES_NEW` for `LOGIN_FAILED`/`RATE_LIMIT_EXCEEDED`, secret redaction, 90-day retention).
+  - [ ] Upgrade rate limiting from in-memory `ConcurrentHashMap` to Redis-backed Bucket4j if deploying multiple API instances.
   - [x] Implement transactional outbox + RabbitMQ relay in `common.notification` and generic SMTP + Thymeleaf HTML templates (`ar`/`en`) in `common.mail`.
 
 - [x] **Implement the authentication vertical slice (`com.sawt.auth`)**
   - [x] Implement `RefreshToken` and `OneTimeToken` JPA entities and repositories in `com.sawt.auth`.
   - [x] Implement `AuthService` and `TokenService` with atomic rotating opaque refresh tokens (hashed) and revocation.
-  - [x] Add `AuthController` exposing signup, login, refresh, logout, email verification, resend verification, forgot-password, and reset-password endpoints with slice DTOs (Google sign-in deferred to post-V1).
+  - [x] Add `AuthController` exposing signup, login, refresh, logout, email verification, resend verification, forgot-password, and reset-password endpoints with slice DTOs.
+  - [ ] Implement Google Sign-In (`POST /api/v1/auth/google`) *(deferred to post-V1; `users.google_sub` and OpenAPI route already exist)*.
   - [x] Provide a development mail-capture option for email-dependent flows.
   - [x] Define production email delivery.
   - [x] Ensure forgot-password responses do not reveal whether an account exists.
@@ -79,7 +83,10 @@
 - **Controller Return Style**: Controllers return DTO records directly (`@ResponseStatus` where non-200) without redundant `ResponseEntity` wrappers.
 - **JPA Auditing**: Entity timestamps (`created_at`, `updated_at`) are managed declaratively via Spring Data JPA Auditing (`@CreatedDate`, `@LastModifiedDate`, `@EntityListeners(AuditingEntityListener.class)`).
 - **Onboarding State Machine**: Enforced via the `SetupStep` enum state machine (`next()` and `canComplete()`), combined with `GET /api/v1/me` for profile and setup progress retrieval.
-- **Rate Limiting & Audit Logging**: Bucket4j token-bucket rate limiting (`RateLimitFilter`) protects auth endpoints and emits `429 RATE_LIMITED` responses; `AuditService` records security events to `audit_log` without leaking secrets.
+- **Rate Limiting & Audit Logging**: In-memory Bucket4j token-bucket rate limiting (`RateLimitFilter` using `ConcurrentHashMap`) protects auth endpoints and emits `429 RATE_LIMITED` responses; `AuditService` records security events to `audit_log` without leaking secrets.
+- **JWT Signing (Gap)**: `JwtService` currently signs access tokens with symmetric **HS256** (`sawt.jwt.secret`); `decisions-and-flows.md` specifies asymmetric **RS256/ES256** signing with key rotation.
+- **CORS (Gap)**: No `CorsConfigurationSource` or `.cors(...)` configuration is currently present in `SecurityConfig`.
+- **Google Sign-In (Deferred)**: `POST /api/v1/auth/google` is defined in `contracts/openapi.yml` and backed by `users.google_sub`, but endpoint/service implementation is deferred to post-V1.
 
 ## Phase 1 Completion Criteria
 

@@ -28,7 +28,9 @@
 
 > All backend components in `apps/api` are implemented using **Vertical Slice Architecture** (`com.sawt.<slice>`) and shared infrastructure under `com.sawt.common`. Refer to [AGENTS.md](../../AGENTS.md) and [docs/architecture.md](../architecture.md).
 
-- [ ] Complete the [V1 checklist](v1/checklist.md) and meet its Phase 1 exit criteria (building `com.sawt.auth`, `com.sawt.user`, and `com.sawt.common`).
+- [x] **Phase 1 – Core Backend V1 (`com.sawt.auth`, `com.sawt.user`, `com.sawt.common`)**
+  - [x] Implement V1 Flyway schema (`users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, `audit_log`, `event_outbox`), `com.sawt.auth`, `com.sawt.user`, and `com.sawt.common` (Argon2id, HS256 JWT, Bucket4j in-memory rate limiting, audit logging, outbox + RabbitMQ + SMTP/Thymeleaf mail, and slice/E2E tests).
+  - [ ] Finish remaining [V1 checklist](v1/checklist.md) gaps: asymmetric JWT signing (`RS256`/`ES256`), CORS configuration in `SecurityConfig`, and *(post-V1)* `POST /api/v1/auth/google`.
 
 - [ ] **Phase 2 – Local-First Sync API (`com.sawt.sync` & `com.sawt.account` slices)**
   - [ ] Create the Phase 2 PostgreSQL sequence and entities: `sync_server_seq`, `phrase_groups`, `favorite_phrases`, `user_settings`, `emergency_config`, `emergency_contacts`, and `calibration_hints`.
