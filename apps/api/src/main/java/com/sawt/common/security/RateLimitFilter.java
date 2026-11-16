@@ -76,7 +76,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         long waitForRefillSeconds = Math.max(1, TimeUnit.NANOSECONDS.toSeconds(probe.getNanosToWaitForRefill()));
-        auditService.log(AuditEventType.RATE_LIMIT_EXCEEDED, null, Map.of("path", request.getRequestURI()));
+        auditService.logIndependent(AuditEventType.RATE_LIMIT_EXCEEDED, null, Map.of("path", request.getRequestURI()));
 
         response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
         response.setHeader("Retry-After", String.valueOf(waitForRefillSeconds));

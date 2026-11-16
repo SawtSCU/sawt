@@ -166,18 +166,18 @@ public class AuthService {
     public AuthSuccessResponse login(LoginRequest request) {
         UserCredentialsView credentials = userService.findCredentialsByEmail(request.email())
                 .orElseThrow(() -> {
-                    auditService.log(AuditEventType.LOGIN_FAILED, null, Map.of("reason", "USER_NOT_FOUND"));
+                    auditService.logIndependent(AuditEventType.LOGIN_FAILED, null, Map.of("reason", "USER_NOT_FOUND"));
                     return invalidCredentials();
                 });
 
         if (credentials.passwordHash() == null
                 || !passwordEncoder.matches(request.password(), credentials.passwordHash())) {
-            auditService.log(AuditEventType.LOGIN_FAILED, credentials.userId(), Map.of("reason", "BAD_PASSWORD"));
+            auditService.logIndependent(AuditEventType.LOGIN_FAILED, credentials.userId(), Map.of("reason", "BAD_PASSWORD"));
             throw invalidCredentials();
         }
 
         if (!credentials.emailVerified()) {
-            auditService.log(AuditEventType.LOGIN_FAILED, credentials.userId(), Map.of("reason", "EMAIL_NOT_VERIFIED"));
+            auditService.logIndependent(AuditEventType.LOGIN_FAILED, credentials.userId(), Map.of("reason", "EMAIL_NOT_VERIFIED"));
             throw new ApiException(
                     HttpStatus.FORBIDDEN,
                     "EMAIL_NOT_VERIFIED",

@@ -1,24 +1,30 @@
 package com.sawt.common.audit;
 
-import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * Centralized security audit logger backed by the {@code audit_log} table.
- * Automatically captures client IP and {@code User-Agent} from the active HTTP request;
- * callers must never include plaintext passwords or raw tokens in metadata.
+ * Automatically captures client IP and {@code User-Agent} via {@link RequestContextProvider},
+ * redacts sensitive metadata keys, and never throws on metadata serialization failure.
  */
 @Service
 public class AuditService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuditService.class);
+    private static final Pattern SENSITIVE_KEY = Pattern.compile("(?i).*(password|token|secret).*");
+    private static final String UNSERIALIZABLE_FALLBACK = "{\"_error\":\"metadata_unserializable\"}";
 
     public record AuditEntryView(
             Long id,
@@ -32,39 +38,41 @@ public class AuditService {
 
     private final AuditLogRepository auditLogRepository;
     private final ObjectMapper objectMapper;
+    private final RequestContextProvider requestContextProvider;
 
-    public AuditService(AuditLogRepository auditLogRepository, ObjectMapper objectMapper) {
+    AuditService(
+            AuditLogRepository auditLogRepository,
+            ObjectMapper objectMapper,
+            RequestContextProvider requestContextProvider
+    ) {
         this.auditLogRepository = auditLogRepository;
         this.objectMapper = objectMapper;
+        this.requestContextProvider = requestContextProvider;
     }
 
     /**
-     * Persists a security audit event with optional JSON metadata in the current transaction.
+     * Persists a security audit event in the caller's transaction (fail-closed).
      */
     @Transactional
     public void log(AuditEventType eventType, UUID userId, Map<String, Object> metadata) {
-        HttpServletRequest request = currentRequest();
-        String ipAddress = extractClientIp(request);
-        String userAgent = extractUserAgent(request);
-        String metadataJson = (metadata == null || metadata.isEmpty())
-                ? null
-                : objectMapper.writeValueAsString(metadata);
-
-        auditLogRepository.save(new AuditLog(
-                userId,
-                eventType.name(),
-                ipAddress,
-                userAgent,
-                metadataJson
-        ));
+        persist(eventType, userId, metadata);
     }
 
     /**
-     * Persists a security audit event without additional metadata.
+     * Persists a security audit event without additional metadata in the caller's transaction.
      */
     @Transactional
     public void log(AuditEventType eventType, UUID userId) {
-        log(eventType, userId, Map.of());
+        persist(eventType, userId, Map.of());
+    }
+
+    /**
+     * Persists a security audit event in an independent transaction so it survives caller rollbacks
+     * (e.g. failed login attempts or rate-limit rejections).
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void logIndependent(AuditEventType eventType, UUID userId, Map<String, Object> metadata) {
+        persist(eventType, userId, metadata);
     }
 
     @Transactional(readOnly = true)
@@ -83,49 +91,56 @@ public class AuditService {
                 .toList();
     }
 
-    @Transactional
-    public void clearAll() {
-        auditLogRepository.deleteAll();
+    private void persist(AuditEventType eventType, UUID userId, Map<String, Object> metadata) {
+        RequestContextProvider.RequestMetadata ctx = requestContextProvider.current();
+        String metadataJson = serializeMetadata(redact(metadata));
+
+        auditLogRepository.save(new AuditLog(
+                userId,
+                eventType.name(),
+                ctx.ipAddress(),
+                ctx.userAgent(),
+                metadataJson
+        ));
     }
 
-    private static AuditEntryView toView(AuditLog log) {
+    private static Map<String, Object> redact(Map<String, Object> metadata) {
+        if (metadata == null || metadata.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Object> sanitized = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : metadata.entrySet()) {
+            String key = entry.getKey();
+            if (key != null && SENSITIVE_KEY.matcher(key).matches()) {
+                sanitized.put(key, "[REDACTED]");
+            } else {
+                sanitized.put(key, entry.getValue());
+            }
+        }
+        return sanitized;
+    }
+
+    private String serializeMetadata(Map<String, Object> metadata) {
+        if (metadata == null || metadata.isEmpty()) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(metadata);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to serialize audit metadata, using fallback: {}", ex.getMessage());
+            return UNSERIALIZABLE_FALLBACK;
+        }
+    }
+
+    private static AuditEntryView toView(AuditLog logEntry) {
         return new AuditEntryView(
-                log.getId(),
-                log.getUserId(),
-                log.getEventType(),
-                log.getIpAddress(),
-                log.getUserAgent(),
-                log.getMetadata(),
-                log.getCreatedAt()
+                logEntry.getId(),
+                logEntry.getUserId(),
+                logEntry.getEventType(),
+                logEntry.getIpAddress(),
+                logEntry.getUserAgent(),
+                logEntry.getMetadata(),
+                logEntry.getCreatedAt()
         );
-    }
-
-    private static HttpServletRequest currentRequest() {
-        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
-            return attrs.getRequest();
-        }
-        return null;
-    }
-
-    private static String extractClientIp(HttpServletRequest request) {
-        if (request == null) {
-            return null;
-        }
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
-    }
-
-    private static String extractUserAgent(HttpServletRequest request) {
-        if (request == null) {
-            return null;
-        }
-        String ua = request.getHeader("User-Agent");
-        if (ua != null && ua.length() > 512) {
-            return ua.substring(0, 512);
-        }
-        return ua;
     }
 }

@@ -10,7 +10,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.util.UUID;
@@ -21,7 +20,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
-@Transactional
 class AuthControllerSignupLoginTest {
 
     @Autowired
@@ -50,7 +48,7 @@ class AuthControllerSignupLoginTest {
                 {
                   "firstName": "Omar",
                   "lastName": "Ahmed",
-                  "email": "omar@example.com",
+                  "email": "signup-omar@example.com",
                   "password": "S3cure-password!",
                   "passwordConfirm": "S3cure-password!"
                 }
@@ -60,7 +58,7 @@ class AuthControllerSignupLoginTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.email").value("omar@example.com"))
+                .andExpect(jsonPath("$.data.email").value("signup-omar@example.com"))
                 .andExpect(jsonPath("$.data.emailVerified").value(false))
                 .andExpect(jsonPath("$.message").value("If this email can be registered, a verification email has been sent."));
     }
