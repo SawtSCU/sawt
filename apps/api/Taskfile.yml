@@ -25,10 +25,16 @@ tasks:
       - "{{.GRADLEW}} :apps:api:check -x test"
 
   run:
-    desc: Run the API locally (needs Postgres + Redis, see `task infra` at the root)
+    desc: Run the API locally (needs Postgres + Redis + Mailpit, see `task infra` at the root)
     dir: "{{.ROOT_DIR}}"
     cmds:
       - "{{.GRADLEW}} :apps:api:bootRun"
+
+  seed:
+    desc: Seed the local PostgreSQL database with development users
+    dir: "{{.ROOT_DIR}}"
+    cmds:
+      - '{{.GRADLEW}} :apps:api:bootRun --args="--sawt.seed.enabled=true --sawt.seed.exit-on-complete=true"'
 
   clean:
     desc: Delete API build output

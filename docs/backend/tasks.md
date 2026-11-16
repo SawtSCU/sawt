@@ -26,9 +26,11 @@
 
 ## Backend
 
-- [ ] Complete the [V1 checklist](v1/checklist.md) and meet its Phase 1 exit criteria.
+> All backend components in `apps/api` are implemented using **Vertical Slice Architecture** (`com.sawt.<slice>`) and shared infrastructure under `com.sawt.common`. Refer to [AGENTS.md](../../AGENTS.md) and [docs/architecture.md](../architecture.md).
 
-- [ ] **Phase 2 – Local-First Sync API**
+- [ ] Complete the [V1 checklist](v1/checklist.md) and meet its Phase 1 exit criteria (building `com.sawt.auth`, `com.sawt.user`, and `com.sawt.common`).
+
+- [ ] **Phase 2 – Local-First Sync API (`com.sawt.sync` & `com.sawt.account` slices)**
   - [ ] Create the Phase 2 PostgreSQL sequence and entities: `sync_server_seq`, `phrase_groups`, `favorite_phrases`, `user_settings`, `emergency_config`, `emergency_contacts`, and `calibration_hints`.
   - [ ] Add user-scoped composite keys, `client_updated_at`, `server_seq`, and tombstone fields.
   - [ ] Apply AES-256-GCM column encryption to emergency contact data.
@@ -59,7 +61,7 @@
 
 - [ ] **Phase 1 – Monorepo Scaffolding & Build System**
   - [ ] Configure the root Gradle multi-project build covering `apps/android` and `apps/api`.
-  - [ ] Set up the `Taskfile.yml` command surface (`just build`, `just test`, `just proto`, `just lint`).
+  - [ ] Set up the `Taskfile.yml` command surface (`task build`, `task test`, `task proto`, `task lint`).
   - [ ] Set up `buf` for Protobuf schema linting, formatting, and breaking-change detection.
   - [ ] Set up `uv` for the Python model-worker environment.
   - [ ] Configure `docker-compose.yml` for PostgreSQL, the Spring Boot API, and the Python gRPC worker stub.
