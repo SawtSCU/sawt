@@ -25,7 +25,7 @@ tasks:
       - "{{.GRADLEW}} :apps:api:check -x test"
 
   run:
-    desc: Run the API locally (needs Postgres + Redis + Mailpit, see `task infra` at the root)
+    desc: Run the API locally (needs Postgres + Redis + Mailpit + RabbitMQ, see `task infra` at the root)
     dir: "{{.ROOT_DIR}}"
     cmds:
       - "{{.GRADLEW}} :apps:api:bootRun"

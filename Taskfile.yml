@@ -47,15 +47,15 @@ tasks:
 
   # ---------- docker compose ----------
   compose:
-    desc: docker compose up - Postgres + Redis + Mailpit + API (detached, rebuilds the API image)
+    desc: docker compose up - Postgres + Redis + Mailpit + RabbitMQ + API (detached, rebuilds the API image)
     aliases: [up]
     cmds:
       - docker compose -f {{.COMPOSE_FILE}} up -d --build
 
   infra:
-    desc: Start Postgres + Redis + Mailpit (to run the API from your IDE / `task api:run`)
+    desc: Start Postgres + Redis + Mailpit + RabbitMQ (to run the API from your IDE / `task api:run`)
     cmds:
-      - docker compose -f {{.COMPOSE_FILE}} up -d postgres redis mailpit
+      - docker compose -f {{.COMPOSE_FILE}} up -d postgres redis mailpit rabbitmq
 
   seed:
     desc: Seed the local development database (starts infra if needed)
@@ -64,7 +64,7 @@ tasks:
       - task: api:seed
 
   dev:
-    desc: Start Postgres + Redis + Mailpit, then run the API locally
+    desc: Start Postgres + Redis + Mailpit + RabbitMQ, then run the API locally
     cmds:
       - task: infra
       - task: api:run
@@ -75,7 +75,7 @@ tasks:
       - docker compose -f {{.COMPOSE_FILE}} down
 
   reset:
-    desc: Stop the local stack AND delete the Postgres/Redis data volumes
+    desc: Stop the local stack AND delete the Postgres/Redis/RabbitMQ data volumes
     prompt: This deletes all local database data. Continue?
     cmds:
       - docker compose -f {{.COMPOSE_FILE}} down -v
