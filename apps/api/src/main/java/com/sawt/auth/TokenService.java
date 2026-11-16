@@ -1,5 +1,7 @@
 package com.sawt.auth;
 
+import com.sawt.common.audit.AuditEventType;
+import com.sawt.common.audit.AuditService;
 import com.sawt.common.exception.ApiException;
 import com.sawt.common.security.TokenHashUtils;
 import com.sawt.user.UserService;
@@ -8,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -17,10 +20,16 @@ public class TokenService {
 
     private final RefreshTokenRepository refreshTokenRepository;
     private final UserService userService;
+    private final AuditService auditService;
 
-    TokenService(RefreshTokenRepository refreshTokenRepository, UserService userService) {
+    TokenService(
+            RefreshTokenRepository refreshTokenRepository,
+            UserService userService,
+            AuditService auditService
+    ) {
         this.refreshTokenRepository = refreshTokenRepository;
         this.userService = userService;
+        this.auditService = auditService;
     }
 
     public record IssuedRefreshToken(
@@ -61,6 +70,11 @@ public class TokenService {
         // 1. Reuse detection (zero grace window): if already revoked/rotated, nuke the entire family
         if (current.isRevoked()) {
             refreshTokenRepository.revokeFamily(current.getFamilyId(), now);
+            auditService.log(
+                    AuditEventType.TOKEN_REUSE_DETECTED,
+                    current.getUserId(),
+                    Map.of("familyId", current.getFamilyId().toString())
+            );
             throw new ApiException(
                     HttpStatus.UNAUTHORIZED,
                     "REFRESH_TOKEN_REUSED",
@@ -99,6 +113,12 @@ public class TokenService {
 
         current.markRotated(newTokenId, now);
         refreshTokenRepository.saveAndFlush(current);
+
+        auditService.log(
+                AuditEventType.TOKEN_ROTATED,
+                current.getUserId(),
+                Map.of("familyId", current.getFamilyId().toString())
+        );
 
         return new IssuedRefreshToken(newRawToken, REFRESH_TOKEN_TTL_SECONDS, current.getUserId());
     }

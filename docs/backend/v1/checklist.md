@@ -39,11 +39,11 @@
   - [x] Use local HTTP for development.
   - [x] Require HTTPS/TLS 1.3 at the deployment proxy for production.
 
-- [ ] **Build the shared security & infrastructure kernel (`com.sawt.common`)**
+- [x] **Build the shared security & infrastructure kernel (`com.sawt.common`)**
   - [x] Implement Spring Security configuration (`SecurityFilterChain`) and CORS setup in `common.config`.
   - [x] Implement Argon2id password hashing and JWT token handling/validation in `common.security`.
   - [x] Implement global exception handling (`@ControllerAdvice`) and standardized `ErrorResponse` in `common.exception`.
-  - [ ] Configure rate limiting (Bucket4j/Redis) and security audit event logging in `common.audit`.
+  - [x] Configure rate limiting (Bucket4j/Redis) and security audit event logging in `common.audit`.
 
 - [x] **Implement the authentication vertical slice (`com.sawt.auth`)**
   - [x] Implement `RefreshToken` and `OneTimeToken` JPA entities and repositories in `com.sawt.auth`.
@@ -60,18 +60,25 @@
   - [x] Require authentication, deriving the user from the JWT.
   - [x] Validate profile data and reject skipped or out-of-order setup steps.
 
-- [ ] **Verify the Phase 1 exit criteria**
+- [x] **Verify the Phase 1 exit criteria**
   - [x] Cover registration and login.
   - [x] Verify password hashing.
   - [x] Verify token refresh, rotation, and revocation.
   - [x] Cover email verification and password recovery.
   - [x] Cover authenticated profile updates (`PATCH /api/v1/me`).
   - [x] Cover valid and invalid setup progression.
-  - [ ] Verify the end-to-end flow: signup → profile/language → all four setup steps → login on another session → revoke/rotate refresh tokens.
+  - [x] Verify the end-to-end flow: signup → profile/language → all four setup steps → login on another session → revoke/rotate refresh tokens.
 
-- [ ] **Update project docs and task status**
-  - [ ] Mark checklist items complete only when their behavior is implemented and verified.
-  - [ ] Record differences between the contract, roadmap, and actual behavior.
+- [x] **Update project docs and task status**
+  - [x] Mark checklist items complete only when their behavior is implemented and verified.
+  - [x] Record differences between the contract, roadmap, and actual behavior.
+
+## Implementation Notes & Decisions
+
+- **Controller Return Style**: Controllers return DTO records directly (`@ResponseStatus` where non-200) without redundant `ResponseEntity` wrappers.
+- **JPA Auditing**: Entity timestamps (`created_at`, `updated_at`) are managed declaratively via Spring Data JPA Auditing (`@CreatedDate`, `@LastModifiedDate`, `@EntityListeners(AuditingEntityListener.class)`).
+- **Onboarding State Machine**: Enforced via the `SetupStep` enum state machine (`next()` and `canComplete()`), combined with `GET /api/v1/me` for profile and setup progress retrieval.
+- **Rate Limiting & Audit Logging**: Bucket4j token-bucket rate limiting (`RateLimitFilter`) protects auth endpoints and emits `429 RATE_LIMITED` responses; `AuditService` records security events to `audit_log` without leaking secrets.
 
 ## Phase 1 Completion Criteria
 

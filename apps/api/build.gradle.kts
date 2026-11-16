@@ -31,6 +31,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
     // argon2id
     implementation("org.bouncycastle:bcprov-jdk18on:1.86")
+    // rate limiting
+    implementation("com.bucket4j:bucket4j_jdk17-core:8.14.0")
 
     // Schema migrations (source of truth for the DB schema)
     implementation("org.springframework.boot:spring-boot-starter-flyway")

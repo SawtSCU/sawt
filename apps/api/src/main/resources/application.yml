@@ -28,6 +28,10 @@ sawt:
     audience: ${JWT_AUDIENCE:sawt-clients}
     access-token-ttl-seconds: ${JWT_ACCESS_TTL:900}
     secret: ${JWT_SECRET:dev-only-super-secret-key-at-least-32-bytes-long!}
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    auth-capacity: ${RATE_LIMIT_AUTH_CAPACITY:10}
+    auth-refill-seconds: ${RATE_LIMIT_AUTH_REFILL_SECONDS:60}
 
 management:
   endpoints:
