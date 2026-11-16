@@ -45,15 +45,15 @@
   - [x] Implement global exception handling (`@ControllerAdvice`) and standardized `ErrorResponse` in `common.exception`.
   - [ ] Configure rate limiting (Bucket4j/Redis) and security audit event logging in `common.audit`.
 
-- [ ] **Implement the authentication vertical slice (`com.sawt.auth`)**
-  - [ ] Implement `RefreshToken` and `OneTimeToken` JPA entities and repositories in `com.sawt.auth`.
+- [x] **Implement the authentication vertical slice (`com.sawt.auth`)**
+  - [x] Implement `RefreshToken` and `OneTimeToken` JPA entities and repositories in `com.sawt.auth`.
   - [x] Implement `AuthService` and `TokenService` with atomic rotating opaque refresh tokens (hashed) and revocation.
-  - [ ] Add `AuthController` exposing signup, login, refresh, logout, email verification, resend verification, forgot-password, and reset-password endpoints with slice DTOs (Google sign-in deferred to post-V1).
-  - [ ] Provide a development mail-capture option for email-dependent flows.
-  - [ ] Define production email delivery.
-  - [ ] Ensure forgot-password responses do not reveal whether an account exists.
+  - [x] Add `AuthController` exposing signup, login, refresh, logout, email verification, resend verification, forgot-password, and reset-password endpoints with slice DTOs (Google sign-in deferred to post-V1).
+  - [x] Provide a development mail-capture option for email-dependent flows.
+  - [x] Define production email delivery.
+  - [x] Ensure forgot-password responses do not reveal whether an account exists.
 
-- [ ] **Implement the user & onboarding vertical slice (`com.sawt.user`)**
+- [x] **Implement the user & onboarding vertical slice (`com.sawt.user`)**
   - [x] Implement `User`, `UserProfile`, `SetupProgress`, and `Device` JPA entities and repositories in `com.sawt.user`.
   - [x] Implement `UserService` and `OnboardingService` enforcing the 4-step setup progression.
   - [x] Add `UserController` exposing `PATCH /api/v1/me`, `PATCH /api/v1/users/me/onboarding-profile`, and `PATCH /api/v1/users/me/setup-status`.
@@ -64,7 +64,7 @@
   - [x] Cover registration and login.
   - [x] Verify password hashing.
   - [x] Verify token refresh, rotation, and revocation.
-  - [ ] Cover email verification and password recovery.
+  - [x] Cover email verification and password recovery.
   - [x] Cover authenticated profile updates (`PATCH /api/v1/me`).
   - [x] Cover valid and invalid setup progression.
   - [ ] Verify the end-to-end flow: signup → profile/language → all four setup steps → login on another session → revoke/rotate refresh tokens.
