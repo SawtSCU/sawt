@@ -5,8 +5,7 @@ import com.sawt.user.dto.DeviceRegistrationCommand;
 import com.sawt.user.dto.SetupStep;
 import com.sawt.user.dto.UpdateOnboardingProfileRequest;
 import com.sawt.user.dto.UpdateSetupStatusRequest;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -20,11 +19,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+@Slf4j
 @Component
 @ConditionalOnProperty(name = "sawt.seed.enabled", havingValue = "true")
 public class DevDatabaseSeeder implements ApplicationRunner {
 
-    private static final Logger log = LoggerFactory.getLogger(DevDatabaseSeeder.class);
     private static final String DEFAULT_DEV_PASSWORD = "Password123!";
     private static final UUID DEFAULT_DEVICE_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
 

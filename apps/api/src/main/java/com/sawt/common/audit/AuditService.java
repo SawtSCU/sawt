@@ -1,7 +1,6 @@
 package com.sawt.common.audit;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,10 +18,10 @@ import java.util.regex.Pattern;
  * Automatically captures client IP and {@code User-Agent} via {@link RequestContextProvider},
  * redacts sensitive metadata keys, and never throws on metadata serialization failure.
  */
+@Slf4j
 @Service
 public class AuditService {
 
-    private static final Logger log = LoggerFactory.getLogger(AuditService.class);
     private static final Pattern SENSITIVE_KEY = Pattern.compile("(?i).*(password|token|secret).*");
     private static final String UNSERIALIZABLE_FALLBACK = "{\"_error\":\"metadata_unserializable\"}";
 

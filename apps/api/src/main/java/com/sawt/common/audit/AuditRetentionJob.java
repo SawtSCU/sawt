@@ -1,7 +1,6 @@
 package com.sawt.common.audit;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Pageable;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -11,10 +10,10 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 
+@Slf4j
 @Component
 class AuditRetentionJob {
 
-    private static final Logger log = LoggerFactory.getLogger(AuditRetentionJob.class);
     private static final int BATCH_SIZE = 500;
 
     private final AuditLogRepository auditLogRepository;

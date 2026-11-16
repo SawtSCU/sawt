@@ -2,8 +2,7 @@ package com.sawt.common.mail;
 
 import com.sawt.common.notification.NotificationRequested;
 import com.sawt.common.notification.RabbitTopologyConfig;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -15,11 +14,11 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
+@Slf4j
 @Component
 @ConditionalOnProperty(name = "sawt.notification.consumer-enabled", havingValue = "true", matchIfMissing = true)
 class EmailNotificationConsumer {
 
-    private static final Logger log = LoggerFactory.getLogger(EmailNotificationConsumer.class);
     private static final Duration DEDUPE_TTL = Duration.ofMinutes(10);
     private static final int MAX_CACHE_SIZE = 2048;
 

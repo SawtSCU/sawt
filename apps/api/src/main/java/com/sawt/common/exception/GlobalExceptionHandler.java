@@ -1,8 +1,7 @@
 package com.sawt.common.exception;
 
 import com.sawt.common.security.RequestIdFilter;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -21,10 +20,9 @@ import java.util.List;
  * security, and unexpected exceptions into standardized {@link ErrorResponse} payloads
  * correlated with {@code X-Request-Id}.
  */
+@Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
-
-    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     /** Handles explicit business/domain errors thrown via {@link ApiException}. */
     @ExceptionHandler(ApiException.class)
