@@ -1,0 +1,97 @@
+package com.sawt.common.audit;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest
+class AuditServiceTest {
+
+    @Autowired
+    private AuditService auditService;
+
+    @Autowired
+    private AuditLogRepository auditLogRepository;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
+    @BeforeEach
+    void setUp() {
+        auditLogRepository.deleteAll();
+    }
+
+    @AfterEach
+    void tearDown() {
+        RequestContextHolder.resetRequestAttributes();
+    }
+
+    @Test
+    void redactsSensitiveMetadataKeys() {
+        auditService.log(AuditEventType.LOGIN_FAILED, null, Map.of(
+                "reason", "BAD_PASSWORD",
+                "password", "plain-secret",
+                "refreshToken", "rt-123",
+                "apiSecret", "sec-456"
+        ));
+
+        List<AuditService.AuditEntryView> entries = auditService.findByEventType(AuditEventType.LOGIN_FAILED);
+        assertThat(entries).hasSize(1);
+        String meta = entries.getFirst().metadata();
+        assertThat(meta).contains("BAD_PASSWORD");
+        assertThat(meta).contains("[REDACTED]");
+        assertThat(meta).doesNotContain("plain-secret", "rt-123", "sec-456");
+    }
+
+    @Test
+    void fallsBackWithoutThrowingWhenMetadataCannotBeSerialized() {
+        Object unserializable = new Object() {
+            @SuppressWarnings("unused")
+            public Object getSelf() {
+                return this;
+            }
+        };
+
+        auditService.log(AuditEventType.SIGNUP, null, Map.of("bad", unserializable));
+
+        List<AuditService.AuditEntryView> entries = auditService.findByEventType(AuditEventType.SIGNUP);
+        assertThat(entries).hasSize(1);
+        assertThat(entries.getFirst().metadata()).isEqualTo("{\"_error\":\"metadata_unserializable\"}");
+    }
+
+    @Test
+    void ignoresXForwardedForWhenUntrusted() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setRemoteAddr("10.0.0.5");
+        request.addHeader("X-Forwarded-For", "203.0.113.99");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+
+        auditService.log(AuditEventType.SIGNUP, null);
+
+        List<AuditService.AuditEntryView> entries = auditService.findByEventType(AuditEventType.SIGNUP);
+        assertThat(entries).hasSize(1);
+        assertThat(entries.getFirst().ipAddress()).isEqualTo("10.0.0.5");
+    }
+
+    @Test
+    void logIndependentSurvivesCallerRollback() {
+        transactionTemplate.executeWithoutResult(status -> {
+            auditService.logIndependent(AuditEventType.LOGIN_FAILED, null, Map.of("reason", "BAD_PASSWORD"));
+            status.setRollbackOnly();
+        });
+
+        assertThat(auditService.findByEventType(AuditEventType.LOGIN_FAILED)).hasSize(1);
+    }
+}

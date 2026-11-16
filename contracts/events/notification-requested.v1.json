@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sawt.app/contracts/events/notification-requested.v1.json",
+  "title": "NotificationRequested",
+  "description": "Integration event emitted when a transactional user notification should be sent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["eventId", "schemaVersion", "type", "to", "locale", "params", "occurredAt"],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique event identifier used for consumer idempotency."
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "type": {
+      "type": "string",
+      "enum": ["EMAIL_VERIFICATION", "PASSWORD_RESET"]
+    },
+    "to": {
+      "type": "string",
+      "format": "email"
+    },
+    "locale": {
+      "type": "string",
+      "description": "BCP 47 language tag (e.g. ar, en)."
+    },
+    "params": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

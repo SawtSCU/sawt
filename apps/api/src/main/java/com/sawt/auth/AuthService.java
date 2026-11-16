@@ -17,13 +17,15 @@ import com.sawt.common.audit.AuditEventType;
 import com.sawt.common.audit.AuditService;
 import com.sawt.common.exception.ApiException;
 import com.sawt.common.exception.ValidationErrorDetail;
-import com.sawt.common.mail.EmailService;
+import com.sawt.common.notification.NotificationRequested;
+import com.sawt.common.notification.NotificationType;
 import com.sawt.common.security.JwtProperties;
 import com.sawt.common.security.JwtService;
 import com.sawt.user.UserService;
 import com.sawt.user.dto.DeviceRegistrationCommand;
 import com.sawt.user.dto.UserCredentialsView;
 import com.sawt.user.dto.UserSummaryDto;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -51,7 +53,7 @@ public class AuthService {
     private final UserService userService;
     private final TokenService tokenService;
     private final OneTimeTokenService oneTimeTokenService;
-    private final EmailService emailService;
+    private final ApplicationEventPublisher eventPublisher;
     private final AuditService auditService;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
@@ -61,7 +63,7 @@ public class AuthService {
             UserService userService,
             TokenService tokenService,
             OneTimeTokenService oneTimeTokenService,
-            EmailService emailService,
+            ApplicationEventPublisher eventPublisher,
             AuditService auditService,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
@@ -70,7 +72,7 @@ public class AuthService {
         this.userService = userService;
         this.tokenService = tokenService;
         this.oneTimeTokenService = oneTimeTokenService;
-        this.emailService = emailService;
+        this.eventPublisher = eventPublisher;
         this.auditService = auditService;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
@@ -108,7 +110,12 @@ public class AuthService {
 
         createdUserId.ifPresent(userId -> {
             String rawToken = oneTimeTokenService.issueToken(userId, OneTimeToken.TYPE_EMAIL_VERIFICATION);
-            emailService.sendVerificationEmail(normalizedEmail, rawToken);
+            eventPublisher.publishEvent(NotificationRequested.of(
+                    NotificationType.EMAIL_VERIFICATION,
+                    normalizedEmail,
+                    "ar",
+                    Map.of("token", rawToken)
+            ));
             auditService.log(AuditEventType.SIGNUP, userId);
         });
 
@@ -139,7 +146,12 @@ public class AuthService {
         userService.findCredentialsByEmail(normalizedEmail).ifPresent(creds -> {
             if (!creds.emailVerified()) {
                 String rawToken = oneTimeTokenService.issueToken(creds.userId(), OneTimeToken.TYPE_EMAIL_VERIFICATION);
-                emailService.sendVerificationEmail(normalizedEmail, rawToken);
+                eventPublisher.publishEvent(NotificationRequested.of(
+                        NotificationType.EMAIL_VERIFICATION,
+                        normalizedEmail,
+                        "ar",
+                        Map.of("token", rawToken)
+                ));
             }
         });
         return new MessageResponse(SIGNUP_MESSAGE);
@@ -154,18 +166,18 @@ public class AuthService {
     public AuthSuccessResponse login(LoginRequest request) {
         UserCredentialsView credentials = userService.findCredentialsByEmail(request.email())
                 .orElseThrow(() -> {
-                    auditService.log(AuditEventType.LOGIN_FAILED, null, Map.of("reason", "USER_NOT_FOUND"));
+                    auditService.logIndependent(AuditEventType.LOGIN_FAILED, null, Map.of("reason", "USER_NOT_FOUND"));
                     return invalidCredentials();
                 });
 
         if (credentials.passwordHash() == null
                 || !passwordEncoder.matches(request.password(), credentials.passwordHash())) {
-            auditService.log(AuditEventType.LOGIN_FAILED, credentials.userId(), Map.of("reason", "BAD_PASSWORD"));
+            auditService.logIndependent(AuditEventType.LOGIN_FAILED, credentials.userId(), Map.of("reason", "BAD_PASSWORD"));
             throw invalidCredentials();
         }
 
         if (!credentials.emailVerified()) {
-            auditService.log(AuditEventType.LOGIN_FAILED, credentials.userId(), Map.of("reason", "EMAIL_NOT_VERIFIED"));
+            auditService.logIndependent(AuditEventType.LOGIN_FAILED, credentials.userId(), Map.of("reason", "EMAIL_NOT_VERIFIED"));
             throw new ApiException(
                     HttpStatus.FORBIDDEN,
                     "EMAIL_NOT_VERIFIED",
@@ -253,7 +265,12 @@ public class AuthService {
         String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
         userService.findCredentialsByEmail(normalizedEmail).ifPresent(creds -> {
             String rawToken = oneTimeTokenService.issueToken(creds.userId(), OneTimeToken.TYPE_PASSWORD_RESET);
-            emailService.sendPasswordResetEmail(normalizedEmail, rawToken);
+            eventPublisher.publishEvent(NotificationRequested.of(
+                    NotificationType.PASSWORD_RESET,
+                    normalizedEmail,
+                    "ar",
+                    Map.of("token", rawToken)
+            ));
             auditService.log(AuditEventType.PASSWORD_RESET_REQUESTED, creds.userId());
         });
         return new MessageResponse(FORGOT_PASSWORD_MESSAGE);

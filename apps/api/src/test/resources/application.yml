@@ -18,13 +18,28 @@ spring:
   mail:
     host: localhost
     port: 1025
+  rabbitmq:
+    listener:
+      simple:
+        auto-startup: false
 
 management:
   health:
     mail:
       enabled: false
+    rabbit:
+      enabled: false
 
 sawt:
+  mail:
+    from: noreply@sawt.app
+  notification:
+    broker-enabled: false
+    consumer-enabled: false
+    relay-enabled: false
+  audit:
+    retention-days: 90
+    trust-forwarded-for: false
   jwt:
     issuer: sawt-api
     audience: sawt-clients

@@ -1,0 +1,4 @@
+Hello,
+Use the following verification token to confirm your Sawt account:
+[(${token})]
+This token expires in 10 minutes.
