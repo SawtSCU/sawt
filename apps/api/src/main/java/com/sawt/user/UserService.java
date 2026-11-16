@@ -48,6 +48,12 @@ public class UserService {
     /**
      * Atomically creates a {@code User}, {@code UserProfile}, and initial {@code SetupProgress}
      * if the normalized email is not yet registered; returns empty otherwise (anti-enumeration).
+     *
+     * @param firstName user's given name
+     * @param lastName user's family name
+     * @param rawEmail user's email address (normalized to lowercase internally)
+     * @param passwordHash encoded Argon2id password hash
+     * @return optional containing the newly generated user UUID if created, or empty if email is already registered
      */
     @Transactional
     public Optional<UUID> createAccountIfNotExists(
@@ -75,6 +81,12 @@ public class UserService {
         return Optional.of(userId);
     }
 
+    /**
+     * Queries user identity credentials by email address for authentication verification.
+     *
+     * @param rawEmail email address to query
+     * @return optional containing read-only credentials view if the account exists
+     */
     @Transactional(readOnly = true)
     public Optional<UserCredentialsView> findCredentialsByEmail(String rawEmail) {
         String normalizedEmail = normalizeEmail(rawEmail);
@@ -89,6 +101,10 @@ public class UserService {
 
     /**
      * Registers a new client device or updates metadata/last-seen timestamp for an existing one.
+     *
+     * @param userId user account UUID
+     * @param command device registration payload containing platform, name, and push token
+     * @return internal database UUID of the registered device
      */
     @Transactional
     public UUID registerOrUpdateDevice(UUID userId, DeviceRegistrationCommand command) {
@@ -110,12 +126,18 @@ public class UserService {
                 });
     }
 
+    /**
+     * Resolves the internal database device ID for a given user and client-provided device ID.
+     */
     @Transactional(readOnly = true)
     public Optional<UUID> findInternalDeviceId(UUID userId, UUID clientDeviceId) {
         return deviceRepository.findByUserIdAndDeviceId(userId, clientDeviceId)
                 .map(Device::getId);
     }
 
+    /**
+     * Retrieves aggregated user account summary and active setup progression state.
+     */
     @Transactional(readOnly = true)
     public UserSummaryDto getUserSummary(UUID userId) {
         User user = userRepository.findById(userId)
@@ -136,6 +158,9 @@ public class UserService {
         );
     }
 
+    /**
+     * Retrieves detailed profile data and setup step for the specified user.
+     */
     @Transactional(readOnly = true)
     public UserProfileResponse getProfile(UUID userId) {
         User user = userRepository.findById(userId)
@@ -161,6 +186,9 @@ public class UserService {
         );
     }
 
+    /**
+     * Updates user profile names and returns the refreshed profile.
+     */
     @Transactional
     public UserProfileResponse updateProfile(UUID userId, UpdateProfileRequest request) {
         UserProfile profile = userProfileRepository.findById(userId)
@@ -172,6 +200,9 @@ public class UserService {
         return getProfile(userId);
     }
 
+    /**
+     * Updates language and dialect preferences configured during onboarding.
+     */
     @Transactional
     public UserProfileResponse updateOnboardingProfile(UUID userId, UpdateOnboardingProfileRequest request) {
         UserProfile profile = userProfileRepository.findById(userId)
@@ -190,6 +221,10 @@ public class UserService {
     /**
      * Advances the 4-step onboarding state machine ({@code CONNECTION -> CALIBRATION ->
      * EMERGENCY_SETUP -> PHONE_COMPATIBILITY -> COMPLETED}), rejecting skipped steps.
+     *
+     * @param userId user account UUID
+     * @param request requested step completion payload
+     * @return updated setup progress status response
      */
     @Transactional
     public SetupStatusResponse updateSetupStatus(UUID userId, UpdateSetupStatusRequest request) {
@@ -210,6 +245,11 @@ public class UserService {
         );
     }
 
+    /**
+     * Marks the user's email as verified in the database.
+     *
+     * @param userId user account UUID
+     */
     @Transactional
     public void markEmailVerified(UUID userId) {
         User user = userRepository.findById(userId)
@@ -218,6 +258,12 @@ public class UserService {
         userRepository.save(user);
     }
 
+    /**
+     * Updates the password hash for the specified user account.
+     *
+     * @param userId user account UUID
+     * @param newPasswordHash encoded Argon2id password hash
+     */
     @Transactional
     public void updatePassword(UUID userId, String newPasswordHash) {
         User user = userRepository.findById(userId)

@@ -66,11 +66,21 @@ class User {
     String getPasswordHash() { return passwordHash; }
     boolean isEmailVerified() { return emailVerified; }
 
+    /**
+     * Marks the user's email address as verified, recording the verification timestamp.
+     *
+     * @param now timestamp when email verification was completed
+     */
     void markEmailVerified(Instant now) {
         this.emailVerified = true;
         this.emailVerifiedAt = now;
     }
 
+    /**
+     * Updates the Argon2id password hash upon password change or reset.
+     *
+     * @param newPasswordHash encoded password hash
+     */
     void updatePasswordHash(String newPasswordHash) {
         this.passwordHash = newPasswordHash;
     }

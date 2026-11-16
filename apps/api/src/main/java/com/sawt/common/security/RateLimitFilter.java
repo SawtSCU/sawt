@@ -24,10 +24,18 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * Servlet filter providing IP-based token-bucket rate limiting for sensitive authentication endpoints.
+ * <p>
+ * Leverages Bucket4j to guard against credential stuffing, brute-force login attempts, and enumeration.
+ * When a client exceeds capacity, returns HTTP 429 Too Many Requests with a {@code Retry-After} header
+ * and records an independent security audit event via {@link AuditService#logIndependent}.
+ */
 @Component
 @EnableConfigurationProperties(RateLimitProperties.class)
 public class RateLimitFilter extends OncePerRequestFilter {
 
+    /** Endpoints subject to strict rate-limiting policies. */
     private static final Set<String> RATE_LIMITED_PATHS = Set.of(
             "/api/v1/auth/signup",
             "/api/v1/auth/login",
@@ -51,6 +59,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
         this.objectMapper = objectMapper;
     }
 
+    /**
+     * Determines whether the current request is exempt from rate limiting.
+     * Bypasses the filter if rate limiting is globally disabled or if the URI is not in {@link #RATE_LIMITED_PATHS}.
+     */
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         if (!properties.enabled()) {
@@ -59,6 +71,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         return !RATE_LIMITED_PATHS.contains(request.getRequestURI());
     }
 
+    /**
+     * Enforces the token-bucket rate limit against the client IP and requested endpoint.
+     */
     @Override
     protected void doFilterInternal(
             HttpServletRequest request,
@@ -75,7 +90,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return;
         }
 
+        // Calculate whole seconds until the bucket will have at least 1 token available
         long waitForRefillSeconds = Math.max(1, TimeUnit.NANOSECONDS.toSeconds(probe.getNanosToWaitForRefill()));
+
+        // Log security audit event in a standalone transaction so it commits even though the request is rejected
         auditService.logIndependent(AuditEventType.RATE_LIMIT_EXCEEDED, null, Map.of("path", request.getRequestURI()));
 
         response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
@@ -90,10 +108,16 @@ public class RateLimitFilter extends OncePerRequestFilter {
         response.getWriter().write(objectMapper.writeValueAsString(error));
     }
 
+    /**
+     * Clears all in-memory token buckets; primarily utilized by automated integration tests.
+     */
     public void clearBuckets() {
         buckets.clear();
     }
 
+    /**
+     * Creates a new token bucket with greedy refill based on configured capacity and duration.
+     */
     private Bucket createBucket() {
         Bandwidth limit = Bandwidth.builder()
                 .capacity(properties.authCapacity())
@@ -102,9 +126,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
         return Bucket.builder().addLimit(limit).build();
     }
 
+    /**
+     * Extracts the originating client IP address, respecting reverse proxy {@code X-Forwarded-For} headers.
+     */
     private static String extractClientIp(HttpServletRequest request) {
         String forwarded = request.getHeader("X-Forwarded-For");
         if (forwarded != null && !forwarded.isBlank()) {
+            // First IP in comma-separated list represents the original client
             return forwarded.split(",")[0].trim();
         }
         return request.getRemoteAddr();

@@ -27,8 +27,9 @@ import java.util.UUID;
 
 /**
  * Issues and validates short-lived access JWTs (default 15 minutes) signed with HMAC-SHA256.
- * Configured as the Spring Security {@link JwtDecoder} bean to enforce issuer, audience,
- * and expiration checks on every authenticated request.
+ * <p>
+ * Configures the Spring Security {@link JwtDecoder} bean to enforce issuer, audience,
+ * and expiration checks on every authenticated request, and provides signing utilities for token issuance.
  */
 @Service
 @EnableConfigurationProperties(JwtProperties.class)
@@ -45,6 +46,13 @@ public class JwtService {
 
     /**
      * Generates a signed access JWT with {@code sub} set to the user's UUID and a unique {@code jti}.
+     * <p>
+     * Embeds standard claims including {@code iss} (issuer), {@code aud} (audience), {@code iat} (issued at),
+     * {@code nbf} (not before), {@code exp} (expiration time), and a randomized UUID {@code jti}
+     * (JWT ID) to guarantee cryptographic uniqueness across tokens.
+     *
+     * @param userId unique identifier of the authenticated user
+     * @return compact URL-safe serialized JWT string
      */
     public String issueAccessToken(UUID userId) {
         Instant now = Instant.now();
@@ -72,8 +80,12 @@ public class JwtService {
     }
 
     /**
-     * Builds the {@link JwtDecoder} used by Spring Security's OAuth2 Resource Server filter,
-     * rejecting tokens whose issuer or audience does not match {@link JwtProperties}.
+     * Builds the {@link JwtDecoder} used by Spring Security's OAuth2 Resource Server filter chain.
+     * <p>
+     * Rejects tokens whose signature is invalid or whose {@code iss} or {@code aud} claims do not
+     * match the configured {@link JwtProperties}.
+     *
+     * @return configured {@link JwtDecoder} instance
      */
     @Bean
     public JwtDecoder jwtDecoder() {

@@ -15,6 +15,18 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
+/**
+ * Spring Security 6 configuration establishing the application's HTTP security boundary.
+ * <p>
+ * Key security guarantees:
+ * <ul>
+ *   <li>Stateless session management ({@link SessionCreationPolicy#STATELESS}) with CSRF disabled for Bearer-token authentication.</li>
+ *   <li>Pre-authentication rate limiting via {@link RateLimitFilter} against brute-force attacks.</li>
+ *   <li>Explicit permit-list for public auth/actuator/documentation paths, with a fail-closed {@code anyRequest().denyAll()} catch-all.</li>
+ *   <li>OAuth2 Resource Server configuration validating signed JWTs via {@link JwtService#jwtDecoder()}.</li>
+ *   <li>Uniform JSON error responses adhering to the {@link ErrorResponse} contract for 401 and 403 status codes.</li>
+ * </ul>
+ */
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
@@ -27,6 +39,9 @@ public class SecurityConfig {
         this.rateLimitFilter = rateLimitFilter;
     }
 
+    /**
+     * Declares the main Spring Security filter chain for incoming HTTP requests.
+     */
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         return http
@@ -34,6 +49,7 @@ public class SecurityConfig {
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth
+                        // Public system health checks and OpenAPI / Swagger documentation
                         .requestMatchers(
                                 "/actuator/health",
                                 "/actuator/info",
@@ -41,6 +57,7 @@ public class SecurityConfig {
                                 "/swagger-ui/**",
                                 "/v3/api-docs",
                                 "/v3/api-docs/**",
+                                // Public authentication, registration, and recovery flows
                                 "/api/v1/auth/signup",
                                 "/api/v1/auth/login",
                                 "/api/v1/auth/refresh",
@@ -49,11 +66,13 @@ public class SecurityConfig {
                                 "/api/v1/auth/forgot-password",
                                 "/api/v1/auth/reset-password")
                         .permitAll()
+                        // Authenticated user operations requiring valid JWT Bearer token
                         .requestMatchers(
                                 "/api/v1/auth/logout",
                                 "/api/v1/me",
                                 "/api/v1/users/me/**")
                         .authenticated()
+                        // Fail-closed default: block any unmapped endpoints by default
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(jwt -> {
@@ -66,6 +85,9 @@ public class SecurityConfig {
                 .build();
     }
 
+    /**
+     * Handles unauthenticated requests by returning a standard 401 Unauthorized JSON error envelope.
+     */
     private AuthenticationEntryPoint customAuthEntryPoint() {
         return (request, response, authException) -> {
             String requestId = RequestIdFilter.getCurrentRequestId();
@@ -80,6 +102,9 @@ public class SecurityConfig {
         };
     }
 
+    /**
+     * Handles access denied situations by returning a standard 403 Forbidden JSON error envelope.
+     */
     private AccessDeniedHandler customAccessDeniedHandler() {
         return (request, response, accessDeniedException) -> {
             String requestId = RequestIdFilter.getCurrentRequestId();

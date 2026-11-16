@@ -58,6 +58,13 @@ class Device {
         this.createdAt = now;
     }
 
+    /**
+     * Updates device platform metadata, device name, push notification token, and refreshes {@code lastSeenAt}.
+     *
+     * @param platform client operating system or runtime platform (e.g. {@code ANDROID})
+     * @param name human-readable device model or name
+     * @param pushToken optional FCM or APNS push token for remote notifications
+     */
     void updateActivity(String platform, String name, String pushToken) {
         this.platform = platform;
         this.name = name;

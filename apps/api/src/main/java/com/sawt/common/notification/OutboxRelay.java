@@ -13,10 +13,19 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
+/**
+ * Background worker responsible for draining pending entries from the {@code event_outbox} table
+ * and dispatching them to the message broker.
+ * <p>
+ * Operates in batches using row-level locking ({@code FOR UPDATE SKIP LOCKED}) to safely support
+ * horizontal scalability across multiple application instances without race conditions or duplicate deliveries.
+ * Tracks delivery metrics via Micrometer and schedules retries using exponential backoff.
+ */
 @Slf4j
 @Component
 class OutboxRelay {
 
+    /** Maximum backoff duration between retry attempts (30 minutes). */
     private static final long MAX_BACKOFF_SECONDS = 1800L;
 
     private final OutboxRepository outboxRepository;
@@ -44,6 +53,9 @@ class OutboxRelay {
         this.failedCounter = meterRegistry.counter("notification.outbox.failed");
     }
 
+    /**
+     * Periodic scheduled trigger that initiates an outbox drain pass if relaying is enabled.
+     */
     @Scheduled(fixedDelayString = "${sawt.notification.relay-interval:5s}")
     void scheduledDrain() {
         if (!properties.relayEnabled()) {
@@ -52,11 +64,18 @@ class OutboxRelay {
         drainOnce();
     }
 
+    /**
+     * Executes a single transactional pass to drain due outbox entries.
+     * <p>
+     * Obtains exclusive locks on due pending entries using {@code FOR UPDATE SKIP LOCKED},
+     * transmits each event to the message broker, and marks entries as {@code SENT} or {@code FAILED}/{@code DEAD}.
+     */
     void drainOnce() {
         NotificationPublisher publisher = publisherProvider.getIfAvailable();
         if (publisher == null) {
             return;
         }
+        // Execute batch processing within an explicit transaction boundary so row locks are held until commit
         transactionTemplate.executeWithoutResult(status -> {
             List<OutboxEntry> due = outboxRepository.lockDueBatch(Instant.now(), properties.batchSize());
             for (OutboxEntry entry : due) {
@@ -83,7 +102,14 @@ class OutboxRelay {
         });
     }
 
+    /**
+     * Computes exponential backoff for retrying failed outbox dispatches: {@code min(30s * 2^attempts, 1800s)}.
+     *
+     * @param completedAttempts number of previously failed attempts
+     * @return duration to wait before the next attempt
+     */
     static Duration backoff(int completedAttempts) {
+        // Clamp shift exponent to 10 (2^10 = 1024) to prevent integer arithmetic overflow
         int shift = Math.min(Math.max(completedAttempts, 0), 10);
         long seconds = Math.min(30L << shift, MAX_BACKOFF_SECONDS);
         return Duration.ofSeconds(seconds);

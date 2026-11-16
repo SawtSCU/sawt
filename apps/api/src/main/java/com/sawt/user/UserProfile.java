@@ -57,6 +57,12 @@ class UserProfile {
         this.updatedAt = Instant.now();
     }
 
+    /**
+     * Updates user display names, ignoring null or blank inputs and trimming leading/trailing whitespace.
+     *
+     * @param firstName updated first name (optional)
+     * @param lastName updated last name (optional)
+     */
     void updateNames(String firstName, String lastName) {
         if (firstName != null && !firstName.isBlank()) {
             this.firstName = firstName.trim();
@@ -66,6 +72,13 @@ class UserProfile {
         }
     }
 
+    /**
+     * Updates localization preferences configured during onboarding, ignoring null or blank inputs.
+     *
+     * @param arabicAudioLanguage speech synthesis dialect (e.g. {@code ar-EG})
+     * @param signLanguageDialect sign-language dialect model identifier
+     * @param interfaceLanguage application UI language code (e.g. {@code ar} or {@code en})
+     */
     void updateOnboardingLanguages(String arabicAudioLanguage, String signLanguageDialect, String interfaceLanguage) {
         if (arabicAudioLanguage != null && !arabicAudioLanguage.isBlank()) {
             this.arabicAudioLanguage = arabicAudioLanguage.trim();

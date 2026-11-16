@@ -2,6 +2,9 @@ package com.sawt.user.dto;
 
 import java.util.UUID;
 
+/**
+ * API response envelope returning comprehensive user profile details and localization preferences.
+ */
 public record UserProfileResponse(
         ProfileData data
 ) {

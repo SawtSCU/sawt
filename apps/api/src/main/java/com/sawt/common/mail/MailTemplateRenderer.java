@@ -13,6 +13,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Set;
 
+/**
+ * Renders localized HTML and plain-text email templates using Thymeleaf.
+ * <p>
+ * Evaluates template files under classpath {@code templates/mail/} based on the event's requested
+ * locale (e.g. {@code ar} or {@code en}), falling back to English ({@code en}) if a localized template
+ * does not exist on disk. Also resolves localized email subjects from {@code mail/messages*.properties}.
+ */
 @Component
 class MailTemplateRenderer {
 
@@ -26,9 +33,16 @@ class MailTemplateRenderer {
         this.messageSource = createMessageSource();
     }
 
+    /**
+     * Renders a notification event into a complete {@link MailMessage} with localized subject, HTML, and text bodies.
+     *
+     * @param event the requested notification containing recipient, type, locale, and template parameter map
+     * @return fully rendered {@link MailMessage} ready for dispatch
+     */
     MailMessage render(NotificationRequested event) {
         String lang = resolveLanguage(event.locale());
         String baseName = "mail/" + event.type().name().toLowerCase(Locale.ROOT);
+        // Fallback to default English template if the requested language template is absent
         String effectiveLang = templateExists(baseName + "_" + lang + ".html") ? lang : FALLBACK_LOCALE;
 
         Context context = new Context(Locale.forLanguageTag(effectiveLang));
@@ -48,6 +62,9 @@ class MailTemplateRenderer {
         return new MailMessage(event.to(), subject, htmlBody, textBody);
     }
 
+    /**
+     * Extracts and normalizes the language code from a BCP 47 language tag or locale string.
+     */
     private static String resolveLanguage(String rawLocale) {
         if (rawLocale == null || rawLocale.isBlank()) {
             return FALLBACK_LOCALE;
@@ -56,10 +73,16 @@ class MailTemplateRenderer {
         return (language == null || language.isBlank()) ? FALLBACK_LOCALE : language.toLowerCase(Locale.ROOT);
     }
 
+    /**
+     * Verifies whether a given template file exists on the classpath before attempting to render it.
+     */
     private static boolean templateExists(String relativePath) {
         return new ClassPathResource("templates/" + relativePath).exists();
     }
 
+    /**
+     * Configures the Thymeleaf template engine with dedicated resolvers for HTML and TEXT modes.
+     */
     private static SpringTemplateEngine createTemplateEngine() {
         ClassLoaderTemplateResolver htmlResolver = new ClassLoaderTemplateResolver();
         htmlResolver.setPrefix("templates/");
@@ -83,6 +106,9 @@ class MailTemplateRenderer {
         return engine;
     }
 
+    /**
+     * Configures the message source for localized email subject lines.
+     */
     private static ResourceBundleMessageSource createMessageSource() {
         ResourceBundleMessageSource source = new ResourceBundleMessageSource();
         source.setBasename("mail/messages");

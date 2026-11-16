@@ -47,26 +47,30 @@ All commit messages must strictly adhere to the [Conventional Commits specificat
 
 ## 3. Documentation & Diagrams
 
-- **Documentation Root**: Requirements, architecture specifications, and roadmap progress live under `docs/`. Shared API contracts live under `contracts/` (for example, `contracts/openapi.yml`). Keep the API contract there rather than duplicating it in `docs/`.
+- **Documentation Root**: Requirements, architecture specifications, and roadmap progress live under `docs/`. Shared API and event contracts live under `contracts/` (`contracts/openapi.yml`, `contracts/events/`). Keep API contracts there rather than duplicating them in `docs/`, and keep `contracts/openapi.yml` in sync when adding or modifying HTTP endpoints.
 - **Diagrams as Code**: Architecture, flows, and ER diagrams must be maintained as code/vector assets (Mermaid, Excalidraw, draw.io) rather than bitmap screenshots.
 - **Self-Documenting Code**: Whoever builds a feature must document it:
   - What it does
   - How it works and architecture choices
   - How to run and test it
+- **Function & Code Comments**:
+  - **Where to add doc comments**: Document public cross-slice APIs/interfaces and functions with non-obvious contracts or side effects (e.g., `REQUIRES_NEW` transactions, fail-closed behavior, token rotation, rate limits, redaction). Skip redundant comments on trivial CRUD queries, DTOs, or REST controllers already covered by `contracts/openapi.yml`.
+  - **What to include**: State what the function does and key behavioral guarantees (transactionality, idempotency, thrown exceptions) in the first sentence; only add `@param`/`@return` tags for non-obvious constraints or units.
+  - **Inline comments & hygiene**: Use `//` to explain *why* (not *what*), keep Javadoc syntax valid (`-Xlint:all`), and update or remove comments whenever behavior changes.
 
 ---
 
 ## 4. Architecture & Domain Responsibilities
 
-Sawt is an early-stage monorepo skeleton. The app and infrastructure directories are being scaffolded; agents should expect planned components to be implemented over time. Current top-level areas are:
+Sawt is a monorepo with active backend/infrastructure development and scaffolded client/worker modules:
 
-- `apps/android`: Android mobile application.
-- `apps/api`: Spring Boot backend API.
-- `apps/model-worker`: Python model-serving worker.
-- `contracts/`: Shared API contracts and specifications.
+- `apps/android`: Android mobile application (Gradle module scaffolded).
+- `apps/api`: Spring Boot backend API (Java 21, Gradle).
+- `apps/model-worker`: Python model-serving worker (placeholder).
+- `contracts/`: Shared API contracts (`openapi.yml`) and event schemas (`events/`).
 - `docs/`: Requirements, architecture, roadmaps, diagrams, and checklists.
 - `firmware/`: Wearable-device firmware work.
-- `infra/`: Local and deployment infrastructure.
+- `infra/`: Local and deployment infrastructure (`docker-compose.yaml` with Postgres, Redis, Mailpit, and RabbitMQ).
 - `libs/`: Shared native libraries, including signal preprocessing.
 
 ---
@@ -77,20 +81,39 @@ The Spring Boot API (`apps/api`) strictly adheres to **Vertical Slice Architectu
 
 - **No Global Layer Dumps**: Never create root-level technical buckets like `com.sawt.controllers`, `com.sawt.services`, `com.sawt.repositories`, or `com.sawt.models`.
 - **Feature Slices (`com.sawt.<slice>`)**: Every business domain/capability lives in its own self-contained package cutting across all technical concerns (HTTP/gRPC endpoints, service/command handlers, JPA entities, Spring Data repositories, DTOs, and validation):
-  - `com.sawt.auth`: Authentication, token issuance/rotation, password management, OAuth2 integration.
-  - `com.sawt.user`: User profiles, onboarding progression, and account state.
+  - `com.sawt.auth`: Authentication, token issuance/rotation, password management, email verification.
+  - `com.sawt.user`: User profiles, device registration, onboarding progression, and account state.
   - `com.sawt.sync`: Local-first sync engine, tombstones, and conflict resolution (Phase 2).
   - `com.sawt.translation`: Streaming translation gRPC gateway, session management, and metrics (Phase 3).
   - `com.sawt.speech`: Speech-to-Text and Text-to-Speech endpoints (Phase 4).
   - `com.sawt.backup`: E2EE encrypted backups and consent management (Phase 5).
   - `com.sawt.dictionary`: Sign dictionary and video delivery (Phase 6).
 - **Shared Infrastructure (`com.sawt.common`)**: Reserved strictly for cross-cutting technical concerns and shared kernels:
-  - `com.sawt.common.security`: Spring Security configuration, JWT filters, authentication entry points.
-  - `com.sawt.common.exception`: Global exception handler (`@ControllerAdvice`), standardized `ErrorResponse` envelope.
-  - `com.sawt.common.config`: Cross-cutting Spring configs (JPA Auditing, Redis, WebMvc/CORS).
-  - `com.sawt.common.audit`: Centralized audit logging infrastructure.
+  - `com.sawt.common.security`: Spring Security configuration, JWT issuance/validation, Argon2id password encoding, Bucket4j rate limiting, request ID filter, token hashing.
+  - `com.sawt.common.exception`: Global exception handler (`@ControllerAdvice`), `ApiException`, standardized `ErrorResponse` envelope.
+  - `com.sawt.common.config`: Cross-cutting Spring configs (JPA Auditing, Scheduling, `DevDatabaseSeeder`).
+  - `com.sawt.common.audit`: Centralized audit logging infrastructure with secret redaction and 90-day retention cleanup.
+  - `com.sawt.common.notification`: Transactional outbox (`OutboxEntry`, `OutboxRelay`, `OutboxCleanupJob`) and RabbitMQ event publisher (`RabbitNotificationPublisher`, `RabbitTopologyConfig`).
+  - `com.sawt.common.mail`: Generic SMTP sender, localized (`en`/`ar`) Thymeleaf email templates, and RabbitMQ email consumer (`EmailNotificationConsumer`).
+- **Database & Conventions**:
+  - **Flyway Migrations**: Schema changes must be added as versioned Flyway migrations under `apps/api/src/main/resources/db/migration/` (`V<n>__<description>.sql`), which is the source of truth for the database schema.
+  - **Logging & Boilerplate**: Prefer Lombok annotations (such as `@Slf4j` instead of manual `LoggerFactory`) where appropriate.
+  - **OpenAPI**: Document new/updated endpoints in `contracts/openapi.yml` (served via Springdoc OpenAPI / Swagger UI).
 - **Inter-Slice Communication**:
   - High cohesion within each slice, loose coupling between slices.
   - A slice must never reach into another slice's private JPA repositories or internal database entities.
   - Inter-slice coordination must use explicit public service methods, internal Spring application events, or shared IDs.
-- **Testing**: Test at the slice level (e.g. slice integration tests using `@WebMvcTest`, `@DataJpaTest`, or full `@SpringBootTest` focused on the feature slice).
+- **Testing**: Test at the slice level (e.g. slice integration tests using `@WebMvcTest`, `@DataJpaTest`, or full `@SpringBootTest` / Testcontainers focused on the feature slice).
+
+---
+
+## 6. Common Commands (`Taskfile.yml`)
+
+Use [Taskfile.yml](./Taskfile.yml) at the repository root for standard workflows:
+
+- `task infra`: Start local Postgres, Redis, Mailpit, and RabbitMQ containers.
+- `task dev`: Start infra and run the Spring Boot API locally.
+- `task seed`: Seed the local development database.
+- `task test` / `task api:test`: Run test suites.
+- `task lint` / `task api:lint`: Run checks (`check -x test`).
+- `task ci`: Run lint, test, and build sequentially.

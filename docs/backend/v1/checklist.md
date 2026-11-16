@@ -1,4 +1,4 @@
-﻿# Backend V1 Checklist
+# Backend V1 Checklist
 
 - [x] **Settle the Phase 1 contract and open decisions**
   - [x] Define request and response JSON.

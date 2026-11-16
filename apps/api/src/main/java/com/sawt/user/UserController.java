@@ -16,6 +16,12 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
 
+/**
+ * REST controller exposing user profile management and onboarding progression endpoints under {@code /api/v1}.
+ * <p>
+ * Authenticated endpoints resolve the caller's unique identifier directly from the verified
+ * {@code sub} claim of the Bearer JWT supplied by the OAuth2 Resource Server.
+ */
 @RestController
 @RequestMapping("/api/v1")
 public class UserController {
@@ -26,12 +32,18 @@ public class UserController {
         this.userService = userService;
     }
 
+    /**
+     * Retrieves the profile, preferences, and active setup status of the currently authenticated user.
+     */
     @GetMapping("/me")
     public UserProfileResponse getMe(@AuthenticationPrincipal Jwt jwt) {
         UUID userId = UUID.fromString(jwt.getSubject());
         return userService.getProfile(userId);
     }
 
+    /**
+     * Updates display names (first name, last name) for the currently authenticated user.
+     */
     @PatchMapping("/me")
     public UserProfileResponse updateMe(
             @AuthenticationPrincipal Jwt jwt,
@@ -41,6 +53,9 @@ public class UserController {
         return userService.updateProfile(userId, request);
     }
 
+    /**
+     * Updates language and dialect settings configured during user onboarding.
+     */
     @PatchMapping("/users/me/onboarding-profile")
     public UserProfileResponse updateOnboardingProfile(
             @AuthenticationPrincipal Jwt jwt,
@@ -50,6 +65,9 @@ public class UserController {
         return userService.updateOnboardingProfile(userId, request);
     }
 
+    /**
+     * Advances the onboarding state machine by completing the specified setup step.
+     */
     @PatchMapping("/users/me/setup-status")
     public SetupStatusResponse updateSetupStatus(
             @AuthenticationPrincipal Jwt jwt,

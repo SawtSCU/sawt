@@ -58,6 +58,16 @@ class SetupProgress {
         this.updatedAt = Instant.now();
     }
 
+    /**
+     * Completes an onboarding step, recording its timestamp and advancing the state machine.
+     * <p>
+     * Re-submitting an already completed step is idempotent and preserves the original completion timestamp.
+     * Attempting to skip ahead to a future step throws an {@link ApiException}.
+     *
+     * @param requested step being completed
+     * @param now timestamp of completion
+     * @throws ApiException if the requested step cannot be completed from the current state
+     */
     void completeStep(SetupStep requested, Instant now) {
         if (!currentStep.canComplete(requested)) {
             throw new ApiException(
@@ -83,6 +93,7 @@ class SetupProgress {
             case COMPLETED -> throw new IllegalStateException("Unreachable: COMPLETED is rejected by canComplete");
         }
 
+        // Only advance the state machine forward when finishing the active current step
         if (requested == currentStep) {
             currentStep = currentStep.next();
         }
