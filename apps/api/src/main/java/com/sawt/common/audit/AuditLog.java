@@ -13,6 +13,11 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * Immutable security audit event entity mapped to {@code audit_log}.
+ * Records authentication and rate-limit events with client IP, {@code User-Agent}, and safe
+ * JSON metadata, retaining entries with {@code user_id = NULL} if the user is later deleted.
+ */
 @Entity
 @Table(name = "audit_log")
 @EntityListeners(AuditingEntityListener.class)

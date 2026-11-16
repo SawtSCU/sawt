@@ -12,6 +12,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+/**
+ * Centralized security audit logger backed by the {@code audit_log} table.
+ * Automatically captures client IP and {@code User-Agent} from the active HTTP request;
+ * callers must never include plaintext passwords or raw tokens in metadata.
+ */
 @Service
 public class AuditService {
 
@@ -33,6 +38,9 @@ public class AuditService {
         this.objectMapper = objectMapper;
     }
 
+    /**
+     * Persists a security audit event with optional JSON metadata in the current transaction.
+     */
     @Transactional
     public void log(AuditEventType eventType, UUID userId, Map<String, Object> metadata) {
         HttpServletRequest request = currentRequest();
@@ -51,6 +59,9 @@ public class AuditService {
         ));
     }
 
+    /**
+     * Persists a security audit event without additional metadata.
+     */
     @Transactional
     public void log(AuditEventType eventType, UUID userId) {
         log(eventType, userId, Map.of());

@@ -16,6 +16,11 @@ import org.springframework.http.HttpStatus;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * 1:1 onboarding state-machine entity mapped to {@code setup_progress}.
+ * Tracks the user's current onboarding step and completion timestamps across the required
+ * sequence: {@code CONNECTION -> CALIBRATION -> EMERGENCY_SETUP -> PHONE_COMPATIBILITY -> COMPLETED}.
+ */
 @Entity
 @Table(name = "setup_progress")
 @EntityListeners(AuditingEntityListener.class)

@@ -10,6 +10,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * Manages short-lived, single-use tokens for email verification and password reset.
+ * Raw tokens are returned only once to the caller/mailer; only SHA-256 hashes are persisted.
+ */
 @Service
 public class OneTimeTokenService {
 
@@ -24,6 +28,10 @@ public class OneTimeTokenService {
         this.ttlSeconds = ttlSeconds;
     }
 
+    /**
+     * Generates a 256-bit opaque token, stores its SHA-256 hash with a configurable TTL
+     * (default 10 minutes), and returns the raw token for email delivery.
+     */
     @Transactional
     public String issueToken(UUID userId, String type) {
         String rawToken = TokenHashUtils.generateOpaqueToken();
@@ -44,6 +52,10 @@ public class OneTimeTokenService {
         return rawToken;
     }
 
+    /**
+     * Atomically validates and consumes a single-use token under a pessimistic write lock
+     * ({@code FOR UPDATE}) so concurrent submissions cannot reuse the same token.
+     */
     @Transactional
     public UUID consumeToken(String rawToken, String type) {
         String tokenHash = TokenHashUtils.sha256Hex(rawToken);

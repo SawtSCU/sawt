@@ -11,6 +11,11 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * 1:1 personal profile and localization preferences entity mapped to {@code user_profiles}.
+ * Stores display name, avatar URL, and separate language preferences for Arabic audio output,
+ * sign-language dialect, and UI language.
+ */
 @Entity
 @Table(name = "user_profiles")
 @EntityListeners(AuditingEntityListener.class)

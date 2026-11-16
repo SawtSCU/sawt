@@ -5,6 +5,11 @@ import org.springframework.http.HttpStatus;
 import java.io.Serial;
 import java.util.List;
 
+/**
+ * Domain/application exception carrying an HTTP status, machine-readable error {@code code},
+ * human-readable message, and optional field-level validation details.
+ * Caught by {@link GlobalExceptionHandler} and serialized into {@link ErrorResponse}.
+ */
 public class ApiException extends RuntimeException {
     @Serial
     private static final long serialVersionUID = 1L;

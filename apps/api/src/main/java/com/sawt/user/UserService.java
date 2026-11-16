@@ -19,6 +19,12 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
+/**
+ * Public facade of the {@code com.sawt.user} vertical slice.
+ * Owns user accounts, profiles, registered devices, and the 4-step onboarding state machine;
+ * other slices (such as {@code com.sawt.auth}) must coordinate through this service rather
+ * than accessing user repositories or entities directly.
+ */
 @Service
 public class UserService {
 
@@ -39,6 +45,10 @@ public class UserService {
         this.deviceRepository = deviceRepository;
     }
 
+    /**
+     * Atomically creates a {@code User}, {@code UserProfile}, and initial {@code SetupProgress}
+     * if the normalized email is not yet registered; returns empty otherwise (anti-enumeration).
+     */
     @Transactional
     public Optional<UUID> createAccountIfNotExists(
             String firstName,
@@ -77,6 +87,9 @@ public class UserService {
                 ));
     }
 
+    /**
+     * Registers a new client device or updates metadata/last-seen timestamp for an existing one.
+     */
     @Transactional
     public UUID registerOrUpdateDevice(UUID userId, DeviceRegistrationCommand command) {
         return deviceRepository.findByUserIdAndDeviceId(userId, command.deviceId())
@@ -174,6 +187,10 @@ public class UserService {
         return getProfile(userId);
     }
 
+    /**
+     * Advances the 4-step onboarding state machine ({@code CONNECTION -> CALIBRATION ->
+     * EMERGENCY_SETUP -> PHONE_COMPATIBILITY -> COMPLETED}), rejecting skipped steps.
+     */
     @Transactional
     public SetupStatusResponse updateSetupStatus(UUID userId, UpdateSetupStatusRequest request) {
         SetupProgress progress = setupProgressRepository.findById(userId)

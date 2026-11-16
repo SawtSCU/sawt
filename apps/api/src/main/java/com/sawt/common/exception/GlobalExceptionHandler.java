@@ -16,11 +16,17 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * Centralized {@link RestControllerAdvice} translating domain, validation, JSON parsing,
+ * security, and unexpected exceptions into standardized {@link ErrorResponse} payloads
+ * correlated with {@code X-Request-Id}.
+ */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    /** Handles explicit business/domain errors thrown via {@link ApiException}. */
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ErrorResponse> handleApiException(ApiException ex) {
         String requestId = RequestIdFilter.getCurrentRequestId();
@@ -30,6 +36,7 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(ex.getStatus()).body(response);
     }
 
+    /** Maps Bean Validation ({@code @Valid}) failures to {@code 400 VALIDATION_FAILED} with field details. */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ErrorResponse> handleValidationException(MethodArgumentNotValidException ex) {
         String requestId = RequestIdFilter.getCurrentRequestId();
@@ -49,6 +56,7 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(response);
     }
 
+    /** Maps unreadable or invalid JSON request bodies to {@code 400 MALFORMED_JSON}. */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponse> handleNotReadable(HttpMessageNotReadableException ex) {
         String requestId = RequestIdFilter.getCurrentRequestId();
@@ -70,6 +78,7 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(response);
     }
 
+    /** Catch-all fallback that hides internal stack traces behind a generic {@code 500} response. */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGenericException(Exception ex) {
         String requestId = RequestIdFilter.getCurrentRequestId();

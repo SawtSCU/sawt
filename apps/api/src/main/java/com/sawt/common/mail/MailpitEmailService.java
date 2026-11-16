@@ -8,6 +8,10 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
+/**
+ * Development {@link EmailService} implementation that sends HTML emails over SMTP
+ * to a local Mailpit instance (default {@code localhost:1025}) for inspection in Mailpit's Web UI.
+ */
 @Service
 public class MailpitEmailService implements EmailService {
 
@@ -41,6 +45,7 @@ public class MailpitEmailService implements EmailService {
                 helper.setText(body, true);
             });
         } catch (MailException ex) {
+            // Log instead of failing the HTTP request so local development remains usable if Mailpit is stopped
             log.warn("Failed to send email to {} via Mailpit (is Mailpit running on port 1025?): {}", to, ex.getMessage());
         }
     }

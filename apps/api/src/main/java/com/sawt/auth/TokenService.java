@@ -13,6 +13,11 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
+/**
+ * Manages stateful, rotating opaque refresh tokens in {@code refresh_tokens}.
+ * Enforces single-use rotation, device binding, and zero-grace-window family revocation
+ * whenever a previously rotated or revoked token is replayed.
+ */
 @Service
 public class TokenService {
 
@@ -38,6 +43,9 @@ public class TokenService {
             UUID userId
     ) {}
 
+    /**
+     * Starts a new refresh-token family for a login session on a specific registered device.
+     */
     @Transactional
     public IssuedRefreshToken issueNewFamily(UUID userId, UUID internalDeviceId) {
         String rawToken = TokenHashUtils.generateOpaqueToken();
@@ -59,6 +67,11 @@ public class TokenService {
         return new IssuedRefreshToken(rawToken, REFRESH_TOKEN_TTL_SECONDS, userId);
     }
 
+    /**
+     * Atomically rotates a refresh token under {@code FOR UPDATE} locking.
+     * Uses {@code noRollbackFor = ApiException.class} so family revocation and security audit
+     * entries commit even when {@code REFRESH_TOKEN_REUSED} is thrown.
+     */
     @Transactional(noRollbackFor = ApiException.class)
     public IssuedRefreshToken rotate(String rawRefreshToken, UUID clientDeviceId) {
         String tokenHash = TokenHashUtils.sha256Hex(rawRefreshToken);
@@ -123,6 +136,10 @@ public class TokenService {
         return new IssuedRefreshToken(newRawToken, REFRESH_TOKEN_TTL_SECONDS, current.getUserId());
     }
 
+    /**
+     * Revokes either the presented refresh token (single-session logout) or all active
+     * refresh tokens belonging to the authenticated user ({@code allDevices = true}).
+     */
     @Transactional
     public void revokeOnLogout(UUID authenticatedUserId, String rawRefreshToken, boolean allDevices) {
         Instant now = Instant.now();

@@ -9,7 +9,7 @@ import org.springframework.data.repository.query.Param;
 import java.util.Optional;
 import java.util.UUID;
 
-interface OneTimeTokenRepository extends JpaRepository<OneTimeToken, UUID> {
+public interface OneTimeTokenRepository extends JpaRepository<OneTimeToken, UUID> {
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT t FROM OneTimeToken t WHERE t.tokenHash = :tokenHash AND t.type = :type")

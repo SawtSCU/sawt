@@ -8,9 +8,14 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * Represents a short-lived, single-use verification or password-reset token in {@code one_time_tokens}.
+ * Stores only the SHA-256 hash of the raw token along with its purpose ({@code EMAIL_VERIFICATION}
+ * or {@code PASSWORD_RESET}), expiration timestamp, and consumption timestamp ({@code used_at}).
+ */
 @Entity
 @Table(name = "one_time_tokens")
-class OneTimeToken {
+public class OneTimeToken {
 
     public static final String TYPE_EMAIL_VERIFICATION = "EMAIL_VERIFICATION";
     public static final String TYPE_PASSWORD_RESET = "PASSWORD_RESET";

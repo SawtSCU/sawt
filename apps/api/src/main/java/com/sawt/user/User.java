@@ -12,6 +12,11 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * Core authentication identity entity mapped to {@code users}.
+ * Holds login credentials (Argon2id password hash, optional deferred Google {@code sub}),
+ * email verification status, and JPA-audited timestamps.
+ */
 @Entity
 @Table(name = "users")
 @EntityListeners(AuditingEntityListener.class)

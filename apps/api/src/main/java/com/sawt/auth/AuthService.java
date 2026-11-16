@@ -35,6 +35,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+/**
+ * Orchestrates the authentication slice workflows: account signup, email verification,
+ * credential login (Argon2id + email-verified gate), refresh-token rotation, logout,
+ * and password recovery with anti-enumeration responses.
+ */
 @Service
 public class AuthService {
 
@@ -72,6 +77,10 @@ public class AuthService {
         this.jwtProperties = jwtProperties;
     }
 
+    /**
+     * Registers a new account if the email is unused and sends a 10-minute verification token.
+     * Always returns an identical generic response to prevent account enumeration.
+     */
     @Transactional
     public SignupResponse signup(SignupRequest request) {
         if (!request.password().equals(request.passwordConfirm())) {
@@ -109,6 +118,9 @@ public class AuthService {
         );
     }
 
+    /**
+     * Verifies a user's email address by consuming a valid {@code EMAIL_VERIFICATION} token.
+     */
     @Transactional
     public MessageResponse verifyEmail(VerifyEmailRequest request) {
         UUID userId = oneTimeTokenService.consumeToken(request.token(), OneTimeToken.TYPE_EMAIL_VERIFICATION);
@@ -117,6 +129,10 @@ public class AuthService {
         return new MessageResponse("Email verified successfully.");
     }
 
+    /**
+     * Re-issues an email verification token if the account exists and is still unverified,
+     * returning a generic anti-enumeration response in all cases.
+     */
     @Transactional
     public MessageResponse resendVerification(ResendVerificationRequest request) {
         String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
@@ -129,6 +145,11 @@ public class AuthService {
         return new MessageResponse(SIGNUP_MESSAGE);
     }
 
+    /**
+     * Authenticates a verified user via Argon2id, registers/updates their device record,
+     * and issues an access JWT plus a new refresh-token family.
+     * Uses {@code noRollbackFor = ApiException.class} so failed login audit logs commit.
+     */
     @Transactional(noRollbackFor = ApiException.class)
     public AuthSuccessResponse login(LoginRequest request) {
         UserCredentialsView credentials = userService.findCredentialsByEmail(request.email())
@@ -186,6 +207,9 @@ public class AuthService {
         );
     }
 
+    /**
+     * Rotates the presented refresh token and mints a fresh short-lived access JWT.
+     */
     @Transactional(noRollbackFor = ApiException.class)
     public RefreshTokenResponse refresh(RefreshTokenRequest request) {
         TokenService.IssuedRefreshToken rotated =
@@ -202,6 +226,9 @@ public class AuthService {
         );
     }
 
+    /**
+     * Revokes the current session's refresh token or all device sessions for the user.
+     */
     @Transactional
     public MessageResponse logout(UUID authenticatedUserId, LogoutRequest request) {
         tokenService.revokeOnLogout(
@@ -217,6 +244,10 @@ public class AuthService {
         return new MessageResponse("Logged out.");
     }
 
+    /**
+     * Dispatches a 10-minute password-reset token if the email exists, returning a generic
+     * anti-enumeration response regardless of whether an account was found.
+     */
     @Transactional
     public MessageResponse forgotPassword(ForgotPasswordRequest request) {
         String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
@@ -228,6 +259,10 @@ public class AuthService {
         return new MessageResponse(FORGOT_PASSWORD_MESSAGE);
     }
 
+    /**
+     * Consumes a {@code PASSWORD_RESET} token, updates the Argon2id password hash,
+     * and revokes all active refresh-token sessions for the user.
+     */
     @Transactional
     public MessageResponse resetPassword(ResetPasswordRequest request) {
         if (!request.password().equals(request.passwordConfirm())) {

@@ -9,6 +9,11 @@ import org.springframework.data.annotation.CreatedDate;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * Registered mobile/client device entity mapped to {@code devices}.
+ * Associates a client-generated {@code device_id} with a user account, platform metadata,
+ * optional push token, and last-seen activity timestamp for per-device refresh-token binding.
+ */
 @Entity
 @Table(name = "devices")
 class Device {

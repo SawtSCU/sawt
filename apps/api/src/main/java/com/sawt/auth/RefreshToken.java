@@ -8,6 +8,11 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * Represents a stateful, single-use opaque refresh token stored in {@code refresh_tokens}.
+ * Tokens are persisted only as SHA-256 hashes, bound to a device, and grouped by
+ * {@code family_id} so replaying a rotated token revokes the entire session family.
+ */
 @Entity
 @Table(name = "refresh_tokens")
 class RefreshToken {
