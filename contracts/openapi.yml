@@ -412,6 +412,23 @@ paths:
                     requestId: 7f3c-8a1b
 
   /me:
+    get:
+      summary: Get current user profile
+      description: Returns the authenticated user's profile and onboarding preferences.
+      operationId: getProfile
+      tags:
+        - User Profile
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: User profile retrieved successfully.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfileResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
     patch:
       summary: Update user profile
       description: >
