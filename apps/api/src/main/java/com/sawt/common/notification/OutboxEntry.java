@@ -56,7 +56,7 @@ class OutboxEntry {
         this.payload = payload;
         this.status = STATUS_PENDING;
         this.attempts = 0;
-        this.nextAttemptAt = now;
+        this.nextAttemptAt = now.minusMillis(100);
         this.createdAt = now;
     }
 

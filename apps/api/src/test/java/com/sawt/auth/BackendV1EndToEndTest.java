@@ -1,6 +1,8 @@
 package com.sawt.auth;
 
-import com.sawt.common.mail.EmailService;
+import com.sawt.common.notification.NotificationPublisher;
+import com.sawt.common.notification.NotificationRequested;
+import com.sawt.common.notification.OutboxTestSupport;
 import com.sawt.common.security.RateLimitFilter;
 import com.sawt.common.security.RequestIdFilter;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,7 +16,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -22,7 +23,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.UUID;
 
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -32,7 +33,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
-@Transactional
 class BackendV1EndToEndTest {
 
     @Autowired
@@ -47,13 +47,18 @@ class BackendV1EndToEndTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private OutboxTestSupport outboxTestSupport;
+
     @MockitoBean
-    private EmailService emailService;
+    private NotificationPublisher notificationPublisher;
 
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
+        outboxTestSupport.clearAll();
+        clearInvocations(notificationPublisher);
         rateLimitFilter.clearBuckets();
         this.mockMvc = MockMvcBuilders.webAppContextSetup(context)
                 .addFilters(requestIdFilter)
@@ -84,9 +89,10 @@ class BackendV1EndToEndTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.emailVerified").value(false));
 
-        ArgumentCaptor<String> verifyTokenCaptor = ArgumentCaptor.forClass(String.class);
-        verify(emailService).sendVerificationEmail(eq(email), verifyTokenCaptor.capture());
-        String verifyToken = verifyTokenCaptor.getValue();
+        outboxTestSupport.drainOnce();
+        ArgumentCaptor<NotificationRequested> eventCaptor = ArgumentCaptor.forClass(NotificationRequested.class);
+        verify(notificationPublisher).publish(eventCaptor.capture());
+        String verifyToken = eventCaptor.getValue().params().get("token");
 
         // 2. Verify email
         mockMvc.perform(post("/api/v1/auth/verify-email")

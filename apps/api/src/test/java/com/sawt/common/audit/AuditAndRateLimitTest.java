@@ -1,6 +1,8 @@
 package com.sawt.common.audit;
 
-import com.sawt.common.mail.EmailService;
+import com.sawt.common.notification.NotificationPublisher;
+import com.sawt.common.notification.NotificationRequested;
+import com.sawt.common.notification.OutboxTestSupport;
 import com.sawt.common.security.RateLimitFilter;
 import com.sawt.common.security.RequestIdFilter;
 import com.sawt.user.UserService;
@@ -23,7 +25,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -52,13 +54,18 @@ class AuditAndRateLimitTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private OutboxTestSupport outboxTestSupport;
+
     @MockitoBean
-    private EmailService emailService;
+    private NotificationPublisher notificationPublisher;
 
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
+        outboxTestSupport.clearAll();
+        clearInvocations(notificationPublisher);
         rateLimitFilter.clearBuckets();
         this.mockMvc = MockMvcBuilders.webAppContextSetup(context)
                 .addFilters(requestIdFilter)
@@ -89,9 +96,10 @@ class AuditAndRateLimitTest {
                                 """.formatted(email, rawPassword, rawPassword)))
                 .andExpect(status().isCreated());
 
-        ArgumentCaptor<String> verifyTokenCaptor = ArgumentCaptor.forClass(String.class);
-        verify(emailService).sendVerificationEmail(eq(email), verifyTokenCaptor.capture());
-        String verificationToken = verifyTokenCaptor.getValue();
+        outboxTestSupport.drainOnce();
+        ArgumentCaptor<NotificationRequested> eventCaptor = ArgumentCaptor.forClass(NotificationRequested.class);
+        verify(notificationPublisher).publish(eventCaptor.capture());
+        String verificationToken = eventCaptor.getValue().params().get("token");
 
         UUID userId = userService.findCredentialsByEmail(email).orElseThrow().userId();
 

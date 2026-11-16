@@ -1,6 +1,9 @@
 package com.sawt.auth;
 
-import com.sawt.common.mail.EmailService;
+import com.sawt.common.notification.NotificationPublisher;
+import com.sawt.common.notification.NotificationRequested;
+import com.sawt.common.notification.NotificationType;
+import com.sawt.common.notification.OutboxTestSupport;
 import com.sawt.common.security.RequestIdFilter;
 import com.sawt.user.UserService;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,13 +16,12 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -27,7 +29,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
-@Transactional
 class EmailVerificationAndRecoveryTest {
 
     @Autowired
@@ -39,13 +40,18 @@ class EmailVerificationAndRecoveryTest {
     @Autowired
     private UserService userService;
 
+    @Autowired
+    private OutboxTestSupport outboxTestSupport;
+
     @MockitoBean
-    private EmailService emailService;
+    private NotificationPublisher notificationPublisher;
 
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
+        outboxTestSupport.clearAll();
+        clearInvocations(notificationPublisher);
         this.mockMvc = MockMvcBuilders.webAppContextSetup(context)
                 .addFilters(requestIdFilter)
                 .apply(springSecurity())
@@ -73,9 +79,12 @@ class EmailVerificationAndRecoveryTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.emailVerified").value(false));
 
-        ArgumentCaptor<String> tokenCaptor = ArgumentCaptor.forClass(String.class);
-        verify(emailService).sendVerificationEmail(eq(email), tokenCaptor.capture());
-        String verificationToken = tokenCaptor.getValue();
+        outboxTestSupport.drainOnce();
+        ArgumentCaptor<NotificationRequested> eventCaptor = ArgumentCaptor.forClass(NotificationRequested.class);
+        verify(notificationPublisher).publish(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().type()).isEqualTo(NotificationType.EMAIL_VERIFICATION);
+        assertThat(eventCaptor.getValue().to()).isEqualTo(email);
+        String verificationToken = eventCaptor.getValue().params().get("token");
         assertThat(verificationToken).isNotBlank();
 
         // 2. Login before verification -> 403 EMAIL_NOT_VERIFIED
@@ -156,9 +165,12 @@ class EmailVerificationAndRecoveryTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").value("If an account with that email exists, password reset instructions have been sent."));
 
-        ArgumentCaptor<String> tokenCaptor = ArgumentCaptor.forClass(String.class);
-        verify(emailService).sendPasswordResetEmail(eq(email), tokenCaptor.capture());
-        String resetToken = tokenCaptor.getValue();
+        outboxTestSupport.drainOnce();
+        ArgumentCaptor<NotificationRequested> eventCaptor = ArgumentCaptor.forClass(NotificationRequested.class);
+        verify(notificationPublisher).publish(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().type()).isEqualTo(NotificationType.PASSWORD_RESET);
+        assertThat(eventCaptor.getValue().to()).isEqualTo(email);
+        String resetToken = eventCaptor.getValue().params().get("token");
         assertThat(resetToken).isNotBlank();
 
         // 2. Reset password
