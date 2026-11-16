@@ -1,6 +1,6 @@
 # Backend V1 ERD (Phase 1)
 
-Draft schema for the seven Phase 1 tables. Migrations are the source of truth once they exist.
+Draft schema for the eight Phase 1 tables (`V1`–`V8` migrations). Migrations are the source of truth once they exist.
 For visual architectural layout alongside the API contract, see [v1-design.excalidraw](v1-design.excalidraw).
 
 ```mermaid
@@ -87,6 +87,19 @@ erDiagram
         jsonb metadata "Context JSON"
         timestamptz created_at "COMPOSITE IDX: idx_audit_log_user_created"
     }
+
+    event_outbox {
+        uuid id PK "Event id (also consumer dedupe key)"
+        varchar event_type "e.g. NotificationRequested"
+        varchar routing_key "RabbitMQ routing key, e.g. email.email_verification"
+        text payload "JSON event body (nulled once SENT)"
+        varchar status "PENDING, SENT, DEAD. COMPOSITE IDX: idx_event_outbox_status_next"
+        int attempts "Relay attempt count"
+        timestamptz next_attempt_at "Backoff schedule. COMPOSITE IDX: idx_event_outbox_status_next"
+        text last_error "Last relay failure"
+        timestamptz created_at "Audit timestamp"
+        timestamptz sent_at "Set when confirmed by broker"
+    }
 ```
 
 ## Detailed Constraints & Indexes Specification
@@ -113,10 +126,14 @@ erDiagram
 | **`audit_log`**       | `pk_audit_log`                  | Primary Key       | `id`                         | Bigserial B-tree                         | Unique sequential log entry identifier                         |
 |                       | `idx_audit_log_user_created`    | Composite Index   | `(user_id, created_at DESC)` | B-tree                                   | Fast chronological retrieval of user activity history          |
 |                       | `idx_audit_log_event_type`      | Index             | `event_type`                 | B-tree                                   | Security monitoring & metric queries (e.g. failed logins)      |
+| **`event_outbox`**    | `pk_event_outbox`               | Primary Key       | `id`                         | UUID B-tree                              | Unique event identifier (also consumer dedupe key)             |
+|                       | `idx_event_outbox_status_next`  | Composite Index   | `(status, next_attempt_at)`  | B-tree                                   | Fast polling of due `PENDING` outbox rows (`SKIP LOCKED`)      |
 
 ## Notes
 
-- All foreign keys reference `users.id` or `devices.id`. `audit_log.user_id` uses `ON DELETE SET NULL`; every other table cascades on user delete, which Phase 2 account erasure relies on.
+- All foreign keys reference `users.id` or `devices.id`. `audit_log.user_id` uses `ON DELETE SET NULL`; every other user-owned table cascades on user delete, which Phase 2 account erasure relies on. `event_outbox` is a standalone infrastructure table with no FK to `users`.
+- `audit_log` rows are retained for 90 days (`sawt.audit.retention-days`, batch-purged daily). `LOGIN_FAILED` and `RATE_LIMIT_EXCEEDED` are written in independent (`REQUIRES_NEW`) transactions so they survive caller rollbacks.
+- `event_outbox.payload` is nulled immediately once `SENT`; `SENT` rows are purged after 7 days and `DEAD` rows after 24 hours.
 - Tokens (refresh and one-time) are stored hashed only (SHA-256).
 - `users` holds auth data only. Personal data, profile picture, and language preferences live in `user_profiles`, created at signup with the user's name and default avatar URL (generated from name, e.g. `https://ui-avatars.com/api/?name={firstName}+{lastName}`). Synced settings come later as Phase 2 `user_settings`.
 - `setup_progress` is created together with the user, with `current_step = CONNECTION`.

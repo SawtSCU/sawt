@@ -15,8 +15,8 @@
   - [x] Store onboarding language preferences separately for Arabic audio, sign-language dialect, and interface language.
   - [x] Include `POST /api/v1/auth/resend-verification` and `PATCH /api/v1/me` in scope and contract.
 
-- [x] **Design and migrate the seven Phase 1 tables**
-  - [x] Define `users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, and `audit_log`.
+- [x] **Design and migrate the eight Phase 1 tables**
+  - [x] Define `users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, `audit_log`, and `event_outbox`.
   - [x] Add IDs, timestamps, uniqueness constraints, indexes, token expiry and revocation fields, and foreign keys.
   - [x] Use migrations as the schema source of truth.
 
@@ -43,7 +43,8 @@
   - [x] Implement Spring Security configuration (`SecurityFilterChain`) and CORS setup in `common.config`.
   - [x] Implement Argon2id password hashing and JWT token handling/validation in `common.security`.
   - [x] Implement global exception handling (`@ControllerAdvice`) and standardized `ErrorResponse` in `common.exception`.
-  - [x] Configure rate limiting (Bucket4j/Redis) and security audit event logging in `common.audit`.
+  - [x] Configure rate limiting (Bucket4j/Redis) and hardened security audit event logging in `common.audit` (fail-closed auth events, `REQUIRES_NEW` for `LOGIN_FAILED`/`RATE_LIMIT_EXCEEDED`, secret redaction, 90-day retention).
+  - [x] Implement transactional outbox + RabbitMQ relay in `common.notification` and generic SMTP + Thymeleaf HTML templates (`ar`/`en`) in `common.mail`.
 
 - [x] **Implement the authentication vertical slice (`com.sawt.auth`)**
   - [x] Implement `RefreshToken` and `OneTimeToken` JPA entities and repositories in `com.sawt.auth`.
