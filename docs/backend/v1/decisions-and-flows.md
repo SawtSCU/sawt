@@ -238,10 +238,12 @@ In accordance with Sawt's **Vertical Slice Architecture**, the authentication an
 ```plain
 com.sawt/
 ├── common/                             # Cross-cutting shared infrastructure
-│   ├── config/                         # SecurityConfig, CorsConfig, RedisConfig, JpaConfig
+│   ├── config/                         # SecurityConfig, CorsConfig, RedisConfig, JpaConfig, SchedulingConfig
 │   ├── security/                       # JwtAuthenticationFilter, JwtTokenProvider, UserPrincipal
 │   ├── exception/                      # GlobalExceptionHandler (@ControllerAdvice), ErrorResponse
-│   └── audit/                          # SecurityAuditLogger, AuditEventPublisher
+│   ├── audit/                          # AuditService, AuditRetentionJob, RequestContextProvider, AuditLog
+│   ├── notification/                   # NotificationRequested, OutboxEventListener, OutboxRelay, OutboxCleanupJob, RabbitTopologyConfig
+│   └── mail/                           # MailSender, SmtpMailSender, MailTemplateRenderer, EmailNotificationConsumer
 │
 ├── auth/                               # Vertical slice: Authentication & Token Lifecycle
 │   ├── AuthController.java             # Endpoints: signup, login, google, refresh, logout, password reset
@@ -354,32 +356,37 @@ Use structured logs, monitoring, and alerts. Prometheus and Grafana can support 
 
 | Decision | Choice | Rationale |
 | --- | --- | --- |
-| Failure policy for auth events | **Fail-closed.** The audit row is written in the same transaction as the action. | A signup, login, or reset must never succeed without an audit record. The cost is that an audit or database failure can block the action. |
-| `LOGIN_FAILED`, `RATE_LIMIT_EXCEEDED` | Written in their own transaction (`REQUIRES_NEW`). | These rows must survive a rollback of the surrounding request. They no longer depend on `noRollbackFor`. |
+| Failure policy for auth events | **Fail-closed.** The audit row is written in the same transaction as the action (`AuditService.log`). | A signup, login, or reset must never succeed without an audit record. The cost is that an audit or database failure can block the action. |
+| `LOGIN_FAILED`, `RATE_LIMIT_EXCEEDED` | Written in their own transaction (`AuditService.logIndependent`, `REQUIRES_NEW`). | These rows must survive a rollback of the surrounding request. They no longer depend on `noRollbackFor`. |
 | Metadata serialization errors | Never throw. Fall back to `{"_error":"metadata_unserializable"}`. | A bad metadata map must not break the business action. |
-| Metadata redaction | Keys matching `password`, `token`, or `secret` are dropped before persisting. | Enforced in code instead of by a Javadoc convention. |
-| Client IP | `X-Forwarded-For` is trusted only when forward headers are configured. Otherwise use the remote address. | Prevents spoofing of the audit trail. |
-| Retention | Purge rows older than **90 days** (`sawt.audit.retention-days`, scheduled batch delete). | Bounded growth. |
-| `clearAll()` | Moved to a test-only helper. | Keeps destructive operations out of production code. |
+| Metadata redaction | Keys matching `password`, `token`, or `secret` (case-insensitive) are replaced with `"[REDACTED]"` before persisting. | Enforced in `AuditService` instead of by a Javadoc convention. |
+| Client context | `RequestContextProvider` captures `User-Agent` (capped at 512 chars) and client IP; `X-Forwarded-For` is trusted only when `sawt.audit.trust-forwarded-for=true`. | Prevents spoofing of the audit trail and bounds header length. |
+| Retention | `AuditRetentionJob` runs daily (`0 30 3 * * *`) in batches of 500 to purge rows older than **90 days** (`sawt.audit.retention-days`). | Bounded table growth without long-running delete locks. |
+| `clearAll()` | Moved to a test-only helper (`AuditTestSupport`). | Keeps destructive operations out of production code. |
 
 ### 12.2 Decision: email delivery (events, transactional outbox, RabbitMQ)
 
 **Problem.** Emails were sent synchronously inside `@Transactional` methods, and `@Async` had no effect because `@EnableAsync` was missing. This allowed mail for rolled-back transactions, blocked requests on SMTP, and lost mail on failure. The implementation was also tied to Mailpit.
 
-**Decisions.**
+**High-level concepts.**
+
+- **Transactional Outbox Pattern:** A service cannot atomically commit a PostgreSQL transaction and publish to a message broker without two-phase commit (2PC). With the outbox pattern, the service writes the event to an `event_outbox` table inside the **same** database transaction as the business change; a separate relay polls committed rows and publishes them to the broker. If the transaction rolls back, nothing is ever sent; if the broker is temporarily unavailable, the event remains safely persisted in PostgreSQL until retried.
+- **Purpose of RabbitMQ:** RabbitMQ decouples HTTP request handling from slow or flaky SMTP servers, buffers traffic spikes, provides durable queues with automatic retries and a Dead-Letter Queue (DLQ) for failed deliveries, and lets notification delivery be extracted into a standalone microservice later without changing the API's producer code.
+
+**Decisions & implemented components.**
 
 | Area | Choice |
 | --- | --- |
-| Producer API | Slices publish a Spring event, `NotificationRequested`. They never call a mailer. |
-| Atomicity | **Transactional outbox** ([pattern](https://microservices.io/patterns/data/transactional-outbox.html)). A `BEFORE_COMMIT` listener writes the event to the `event_outbox` table in the same transaction as the business change. |
-| Relay | A scheduled relay (`SELECT … FOR UPDATE SKIP LOCKED`) publishes pending rows to RabbitMQ with publisher confirms. It retries with exponential backoff and marks rows DEAD after the maximum attempts. SENT rows are cleaned up after 7 days. |
-| Broker | **RabbitMQ**, topic exchange `sawt.notifications`, queue `notifications.email`, with a DLQ `notifications.email.dlq`. |
-| Delivery semantics | At-least-once. The consumer de-duplicates on `eventId`. |
-| Consumer | `EmailNotificationConsumer` runs inside `apps/api` for now, with retry and then DLQ. It is switched off with `NOTIFICATION_CONSUMER_ENABLED=false` once a notification service exists. |
-| Email sending | A generic `MailSender` port with an SMTP adapter configured by env vars (host, auth, TLS, timeouts, `from`). Mailpit is only the dev default. |
-| Templates | HTML templates (`ar` and `en`, with an `en` fallback) rendered with Thymeleaf. All parameters are escaped. |
-| Event contract | Versioned (`schemaVersion`), documented under `contracts/events/`. |
-| Tests | A stub `NotificationPublisher` in unit and slice tests, plus one Testcontainers RabbitMQ integration test that is skipped without Docker. |
+| Producer API | Slices (e.g., `AuthService`) publish a Spring event, `NotificationRequested` (`EMAIL_VERIFICATION`, `PASSWORD_RESET`). Legacy `EmailService` / `MailpitEmailService` were removed. |
+| Atomicity | **Transactional outbox** ([pattern](https://microservices.io/patterns/data/transactional-outbox.html)). `OutboxEventListener` (`@TransactionalEventListener(phase = BEFORE_COMMIT)`) persists an `OutboxEntry` (`PENDING`) to `event_outbox` (Flyway `V8__create_event_outbox_table.sql`, indexed on `(status, next_attempt_at)`). |
+| Relay & Cleanup | `OutboxRelay` polls every `5s` (`sawt.notification.relay-interval`, batch `20`) using `SELECT … FOR UPDATE SKIP LOCKED`, publishes via `RabbitNotificationPublisher` with publisher confirms, retries with exponential backoff (`30s` to `1800s`), marks rows `DEAD` after `6` attempts (`sawt.notification.max-attempts`), and emits `notification.outbox.sent` / `notification.outbox.failed` Micrometer counters. `OutboxCleanupJob` runs hourly (`0 0 * * * *`) to purge `SENT` rows older than 7 days and `DEAD` rows older than 24 hours. |
+| Broker & Topology | **RabbitMQ** (`rabbitmq:4-management-alpine` in `infra/docker-compose.yaml` and `Taskfile.yml`). `RabbitTopologyConfig` declares topic exchange `sawt.notifications`, durable queue `notifications.email` bound to `email.*`, and fanout DLX `sawt.notifications.dlx` routing failed messages to `notifications.email.dlq`. |
+| Delivery semantics | At-least-once. `EmailNotificationConsumer` deduplicates `eventId` in memory (10-minute TTL, capped at 2048 entries). |
+| Consumer | `EmailNotificationConsumer` runs inside `apps/api` for now (disabled via `sawt.notification.consumer-enabled=false` / `NOTIFICATION_CONSUMER_ENABLED=false` when extracted). Non-retryable `MailDeliveryException` throws `AmqpRejectAndDontRequeueException` to route directly to the DLQ. |
+| Email sending | Generic `MailSender` port with `SmtpMailSender` configured via `spring.mail.*` and `sawt.mail.from` (Mailpit is only the dev default). |
+| Templates | Localized Thymeleaf HTML and plain-text templates (`ar` and `en`, with `en` fallback) rendered by `MailTemplateRenderer`. |
+| Event contract | Versioned (`schemaVersion: 1`) JSON schema at `contracts/events/notification-requested.v1.json`. |
+| Tests | Unit and slice tests stub `NotificationPublisher` / `MailSender`, plus a Testcontainers RabbitMQ integration test (`NotificationFlowIT`, skipped when Docker is unavailable). |
 
 **Flow.**
 
@@ -482,22 +489,3 @@ If the application later needs multiple independent clients, third-party integra
 ## Core design principle
 
 Spring Security should handle authentication infrastructure, while the application explicitly manages identity lifecycle, session lifecycle, account recovery, and business-level authorization. Security must be enforced by the backend, not merely by hiding functionality in the Android UI.
-
----
-
-Pattern: Transactional outbox
-https://microservices.io/patterns/data/transactional-outbox.html#solution
-
-How to atomically update the database and send messages to a message broker?
-
-2PC is not an option. The database and/or the message broker might not support 2PC. Also, it’s often undesirable to couple the service to both the database and the message broker.
-If the database transaction commits then the messages must be sent. Conversely, if the database rolls back, the messages must not be sent
-Messages must be sent to the message broker in the order they were sent by the service. This ordering must be preserved across multiple service instances that update the same aggregate
-
-The solution is for the service that sends the message to first store the message in the database as part of the transaction that updates the business entities. A separate process then sends the messages to the message broker.
-The participants in this pattern are:
-
-Sender - the service that sends the message
-Database - the database that stores the business entities and message outbox
-Message outbox - if it’s a relational database, this is a table that stores the messages to be sent. Otherwise, if it’s a NoSQL database, the outbox is a property of each database record (e.g. document or item)
-Message relay - sends the messages stored in the outbox to the message broker
