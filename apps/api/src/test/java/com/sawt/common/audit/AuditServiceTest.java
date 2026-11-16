@@ -68,7 +68,9 @@ class AuditServiceTest {
 
         List<AuditService.AuditEntryView> entries = auditService.findByEventType(AuditEventType.SIGNUP);
         assertThat(entries).hasSize(1);
-        assertThat(entries.getFirst().metadata()).isEqualTo("{\"_error\":\"metadata_unserializable\"}");
+        // JSONB normalizes whitespace, so compare without it
+        assertThat(entries.getFirst().metadata().replaceAll("\\s", ""))
+                .isEqualTo("{\"_error\":\"metadata_unserializable\"}");
     }
 
     @Test
