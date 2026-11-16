@@ -3,7 +3,7 @@ CREATE TABLE event_outbox (
     id              UUID PRIMARY KEY,
     event_type      VARCHAR(64)  NOT NULL,
     routing_key     VARCHAR(128) NOT NULL,
-    payload         TEXT,
+    payload         JSONB,
     status          VARCHAR(16)  NOT NULL DEFAULT 'PENDING',
     attempts        INT          NOT NULL DEFAULT 0,
     next_attempt_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,

@@ -4,6 +4,8 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -37,7 +39,8 @@ class OutboxEntry {
     @Column(name = "routing_key", nullable = false, length = 128)
     private String routingKey;
 
-    @Column(name = "payload", columnDefinition = "TEXT")
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "payload", columnDefinition = "jsonb")
     private String payload;
 
     @Column(name = "status", nullable = false, length = 16)
