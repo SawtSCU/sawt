@@ -17,10 +17,44 @@ spring:
   mail:
     host: ${MAIL_HOST:localhost}
     port: ${MAIL_PORT:1025}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail.smtp.auth: ${MAIL_SMTP_AUTH:false}
+      mail.smtp.starttls.enable: ${MAIL_STARTTLS:false}
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
+  rabbitmq:
+    host: ${RABBIT_HOST:localhost}
+    port: ${RABBIT_PORT:5672}
+    username: ${RABBIT_USER:sawt}
+    password: ${RABBIT_PASSWORD:sawt}
+    publisher-confirm-type: correlated
+    listener:
+      simple:
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 2s
+          multiplier: 3
 server:
   port: ${SERVER_PORT:8080}
 
 sawt:
+  mail:
+    from: ${MAIL_FROM:noreply@sawt.app}
+  notification:
+    broker-enabled: ${NOTIFICATION_BROKER_ENABLED:true}
+    consumer-enabled: ${NOTIFICATION_CONSUMER_ENABLED:true}
+    relay-enabled: ${NOTIFICATION_RELAY_ENABLED:true}
+    relay-interval: 5s
+    batch-size: 20
+    max-attempts: 6
+  audit:
+    retention-days: ${AUDIT_RETENTION_DAYS:90}
+    trust-forwarded-for: ${AUDIT_TRUST_FORWARDED_FOR:false}
   jwt:
     issuer: ${JWT_ISSUER:sawt-api}
     audience: ${JWT_AUDIENCE:sawt-clients}
