@@ -4,20 +4,42 @@ This document organizes the security baseline and token/session flows for Sawt's
 
 ## Contents
 
-1. [Scope and security standards](#1-scope-and-security-standards)
-2. [Core security principles](#2-core-security-principles)
-3. [Identity, credentials, and account lifecycle](#3-identity-credentials-and-account-lifecycle)
-4. [Token and session architecture](#4-token-and-session-architecture)
-5. [Authentication and refresh flows](#5-authentication-and-refresh-flows)
-6. [Authorization requirements](#6-authorization-requirements)
-7. [Spring Security configuration](#7-spring-security-configuration)
-8. [Android token handling](#8-android-token-handling)
-9. [AuthService vertical slice structure](#9-authservice-vertical-slice-structure)
-10. [Suggested API endpoints](#10-suggested-api-endpoints)
-11. [Suggested data model](#11-suggested-data-model)
-12. [Auditing and failure handling](#12-auditing-and-failure-handling)
-13. [Implementation roadmap](#13-implementation-roadmap)
-14. [Testing and references](#14-testing-and-references)
+- [Backend V1: Security Decisions and Flows](#backend-v1-security-decisions-and-flows)
+  - [Contents](#contents)
+  - [1. Scope and security standards](#1-scope-and-security-standards)
+  - [2. Core security principles](#2-core-security-principles)
+  - [3. Identity, credentials, and account lifecycle](#3-identity-credentials-and-account-lifecycle)
+    - [3.1 Password and credential protection](#31-password-and-credential-protection)
+    - [3.2 Brute-force and account-enumeration protection](#32-brute-force-and-account-enumeration-protection)
+    - [3.3 Multi-factor authentication](#33-multi-factor-authentication)
+    - [3.4 Account recovery and lifecycle](#34-account-recovery-and-lifecycle)
+  - [4. Token and session architecture](#4-token-and-session-architecture)
+    - [4.1 Recommended backend baseline](#41-recommended-backend-baseline)
+    - [4.2 Token lifetimes and secure storage considerations](#42-token-lifetimes-and-secure-storage-considerations)
+    - [4.3 Rotation risks and design constraints](#43-rotation-risks-and-design-constraints)
+  - [5. Authentication and refresh flows](#5-authentication-and-refresh-flows)
+    - [5.1 Login and token issuance](#51-login-and-token-issuance)
+    - [5.2 Refresh, reuse detection, and request replay](#52-refresh-reuse-detection-and-request-replay)
+    - [5.3 Logout and revocation](#53-logout-and-revocation)
+  - [6. Authorization requirements](#6-authorization-requirements)
+  - [7. Spring Security configuration](#7-spring-security-configuration)
+  - [8. Android token handling](#8-android-token-handling)
+    - [8.1 Secure storage](#81-secure-storage)
+    - [8.2 Connectivity and logout behavior](#82-connectivity-and-logout-behavior)
+  - [9. AuthService vertical slice structure](#9-authservice-vertical-slice-structure)
+    - [Package layout for V1](#package-layout-for-v1)
+    - [Architectural rules for V1 slices](#architectural-rules-for-v1-slices)
+  - [10. Suggested API endpoints](#10-suggested-api-endpoints)
+  - [11. Suggested data model](#11-suggested-data-model)
+  - [12. Auditing and failure handling](#12-auditing-and-failure-handling)
+    - [12.1 Decision: audit policy (fail-closed)](#121-decision-audit-policy-fail-closed)
+    - [12.2 Decision: email delivery (events, transactional outbox, RabbitMQ)](#122-decision-email-delivery-events-transactional-outbox-rabbitmq)
+  - [13. Implementation roadmap](#13-implementation-roadmap)
+  - [14. Testing and references](#14-testing-and-references)
+    - [14.1 Security testing](#141-security-testing)
+    - [14.2 Recommended technology choices](#142-recommended-technology-choices)
+    - [14.3 Official references](#143-official-references)
+  - [Core design principle](#core-design-principle)
 
 ## 1. Scope and security standards
 
@@ -258,26 +280,26 @@ com.sawt/
 
 All Phase 1 endpoints are rooted at `/api/v1`.
 
-| Method | Endpoint                             | Slice   | Purpose                                      | Phase / Status       |
-| ------ | ------------------------------------ | ------- | -------------------------------------------- | -------------------- |
-| POST   | `/api/v1/auth/signup`                | `auth`  | Register an account (anti-enumeration)       | Phase 1              |
-| POST   | `/api/v1/auth/login`                 | `auth`  | Authenticate & issue token pair              | Phase 1              |
-| POST   | `/api/v1/auth/refresh`               | `auth`  | Rotate refresh token (atomic family check)   | Phase 1              |
-| POST   | `/api/v1/auth/logout`                | `auth`  | Revoke current session or all devices        | Phase 1              |
-| POST   | `/api/v1/auth/verify-email`          | `auth`  | Verify email using 10m one-time token        | Phase 1              |
-| POST   | `/api/v1/auth/resend-verification`   | `auth`  | Resend verification (anti-enumeration)       | Phase 1              |
-| POST   | `/api/v1/auth/forgot-password`       | `auth`  | Request password reset (anti-enumeration)    | Phase 1              |
-| POST   | `/api/v1/auth/reset-password`        | `auth`  | Reset password, revoke sessions & auto-login | Phase 1              |
-| POST   | `/api/v1/auth/google`                | `auth`  | Google OAuth2 login & auto-provisioning      | Postponed (post-V1)  |
-| PATCH  | `/api/v1/me`                         | `user`  | Update personal profile (name, picture)      | Phase 1              |
-| PATCH  | `/api/v1/users/me/onboarding-profile`| `user`  | Set/update language & dialect preferences    | Phase 1              |
-| PATCH  | `/api/v1/users/me/setup-status`      | `user`  | Advance onboarding step (sequential check)   | Phase 1              |
-| POST   | `/api/v1/auth/change-password`       | `auth`  | Change password authenticated                | Future Phase         |
-| POST   | `/api/v1/auth/mfa/setup`             | `auth`  | Start TOTP MFA setup                         | Future Phase (P1)    |
-| POST   | `/api/v1/auth/mfa/verify`            | `auth`  | Verify TOTP MFA                              | Future Phase (P1)    |
-| POST   | `/api/v1/auth/mfa/disable`           | `auth`  | Disable TOTP MFA                             | Future Phase (P1)    |
-| GET    | `/api/v1/auth/sessions`              | `auth`  | List active device sessions                  | Future Phase         |
-| DELETE | `/api/v1/auth/sessions/{id}`         | `auth`  | Revoke specific session                      | Future Phase         |
+| Method | Endpoint                              | Slice  | Purpose                                      | Phase / Status      |
+| ------ | ------------------------------------- | ------ | -------------------------------------------- | ------------------- |
+| POST   | `/api/v1/auth/signup`                 | `auth` | Register an account (anti-enumeration)       | Phase 1             |
+| POST   | `/api/v1/auth/login`                  | `auth` | Authenticate & issue token pair              | Phase 1             |
+| POST   | `/api/v1/auth/refresh`                | `auth` | Rotate refresh token (atomic family check)   | Phase 1             |
+| POST   | `/api/v1/auth/logout`                 | `auth` | Revoke current session or all devices        | Phase 1             |
+| POST   | `/api/v1/auth/verify-email`           | `auth` | Verify email using 10m one-time token        | Phase 1             |
+| POST   | `/api/v1/auth/resend-verification`    | `auth` | Resend verification (anti-enumeration)       | Phase 1             |
+| POST   | `/api/v1/auth/forgot-password`        | `auth` | Request password reset (anti-enumeration)    | Phase 1             |
+| POST   | `/api/v1/auth/reset-password`         | `auth` | Reset password, revoke sessions & auto-login | Phase 1             |
+| POST   | `/api/v1/auth/google`                 | `auth` | Google OAuth2 login & auto-provisioning      | Postponed (post-V1) |
+| PATCH  | `/api/v1/me`                          | `user` | Update personal profile (name, picture)      | Phase 1             |
+| PATCH  | `/api/v1/users/me/onboarding-profile` | `user` | Set/update language & dialect preferences    | Phase 1             |
+| PATCH  | `/api/v1/users/me/setup-status`       | `user` | Advance onboarding step (sequential check)   | Phase 1             |
+| POST   | `/api/v1/auth/change-password`        | `auth` | Change password authenticated                | Future Phase        |
+| POST   | `/api/v1/auth/mfa/setup`              | `auth` | Start TOTP MFA setup                         | Future Phase (P1)   |
+| POST   | `/api/v1/auth/mfa/verify`             | `auth` | Verify TOTP MFA                              | Future Phase (P1)   |
+| POST   | `/api/v1/auth/mfa/disable`            | `auth` | Disable TOTP MFA                             | Future Phase (P1)   |
+| GET    | `/api/v1/auth/sessions`               | `auth` | List active device sessions                  | Future Phase        |
+| DELETE | `/api/v1/auth/sessions/{id}`          | `auth` | Revoke specific session                      | Future Phase        |
 
 ## 11. Suggested data model
 
@@ -327,6 +349,58 @@ Fail securely:
 - MFA failure must not produce a fully authenticated session.
 
 Use structured logs, monitoring, and alerts. Prometheus and Grafana can support operational visibility, but security events should also be retained in an appropriate audit system.
+
+### 12.1 Decision: audit policy (fail-closed)
+
+| Decision | Choice | Rationale |
+| --- | --- | --- |
+| Failure policy for auth events | **Fail-closed.** The audit row is written in the same transaction as the action. | A signup, login, or reset must never succeed without an audit record. The cost is that an audit or database failure can block the action. |
+| `LOGIN_FAILED`, `RATE_LIMIT_EXCEEDED` | Written in their own transaction (`REQUIRES_NEW`). | These rows must survive a rollback of the surrounding request. They no longer depend on `noRollbackFor`. |
+| Metadata serialization errors | Never throw. Fall back to `{"_error":"metadata_unserializable"}`. | A bad metadata map must not break the business action. |
+| Metadata redaction | Keys matching `password`, `token`, or `secret` are dropped before persisting. | Enforced in code instead of by a Javadoc convention. |
+| Client IP | `X-Forwarded-For` is trusted only when forward headers are configured. Otherwise use the remote address. | Prevents spoofing of the audit trail. |
+| Retention | Purge rows older than **90 days** (`sawt.audit.retention-days`, scheduled batch delete). | Bounded growth. |
+| `clearAll()` | Moved to a test-only helper. | Keeps destructive operations out of production code. |
+
+### 12.2 Decision: email delivery (events, transactional outbox, RabbitMQ)
+
+**Problem.** Emails were sent synchronously inside `@Transactional` methods, and `@Async` had no effect because `@EnableAsync` was missing. This allowed mail for rolled-back transactions, blocked requests on SMTP, and lost mail on failure. The implementation was also tied to Mailpit.
+
+**Decisions.**
+
+| Area | Choice |
+| --- | --- |
+| Producer API | Slices publish a Spring event, `NotificationRequested`. They never call a mailer. |
+| Atomicity | **Transactional outbox** ([pattern](https://microservices.io/patterns/data/transactional-outbox.html)). A `BEFORE_COMMIT` listener writes the event to the `event_outbox` table in the same transaction as the business change. |
+| Relay | A scheduled relay (`SELECT … FOR UPDATE SKIP LOCKED`) publishes pending rows to RabbitMQ with publisher confirms. It retries with exponential backoff and marks rows DEAD after the maximum attempts. SENT rows are cleaned up after 7 days. |
+| Broker | **RabbitMQ**, topic exchange `sawt.notifications`, queue `notifications.email`, with a DLQ `notifications.email.dlq`. |
+| Delivery semantics | At-least-once. The consumer de-duplicates on `eventId`. |
+| Consumer | `EmailNotificationConsumer` runs inside `apps/api` for now, with retry and then DLQ. It is switched off with `NOTIFICATION_CONSUMER_ENABLED=false` once a notification service exists. |
+| Email sending | A generic `MailSender` port with an SMTP adapter configured by env vars (host, auth, TLS, timeouts, `from`). Mailpit is only the dev default. |
+| Templates | HTML templates (`ar` and `en`, with an `en` fallback) rendered with Thymeleaf. All parameters are escaped. |
+| Event contract | Versioned (`schemaVersion`), documented under `contracts/events/`. |
+| Tests | A stub `NotificationPublisher` in unit and slice tests, plus one Testcontainers RabbitMQ integration test that is skipped without Docker. |
+
+**Flow.**
+
+```mermaid
+sequenceDiagram
+    participant A as AuthService
+    participant DB as PostgreSQL
+    participant R as OutboxRelay
+    participant MQ as RabbitMQ
+    participant C as EmailNotificationConsumer
+    participant S as SMTP
+    A->>DB: business change plus event_outbox row (one transaction)
+    R->>DB: poll PENDING rows (SKIP LOCKED)
+    R->>MQ: publish and wait for confirm
+    R->>DB: mark SENT (retry with backoff, DEAD after max attempts)
+    MQ->>C: deliver
+    C->>S: render template and send
+    C-->>MQ: on failure retry, then DLQ
+```
+
+**Microservice readiness.** The outbox stays with the producer. To extract notifications, move the consumer and `common/mail` to a notification service and disable the local consumer. The exchange and event contract do not change.
 
 ## 13. Implementation roadmap
 
@@ -408,3 +482,22 @@ If the application later needs multiple independent clients, third-party integra
 ## Core design principle
 
 Spring Security should handle authentication infrastructure, while the application explicitly manages identity lifecycle, session lifecycle, account recovery, and business-level authorization. Security must be enforced by the backend, not merely by hiding functionality in the Android UI.
+
+---
+
+Pattern: Transactional outbox
+https://microservices.io/patterns/data/transactional-outbox.html#solution
+
+How to atomically update the database and send messages to a message broker?
+
+2PC is not an option. The database and/or the message broker might not support 2PC. Also, it’s often undesirable to couple the service to both the database and the message broker.
+If the database transaction commits then the messages must be sent. Conversely, if the database rolls back, the messages must not be sent
+Messages must be sent to the message broker in the order they were sent by the service. This ordering must be preserved across multiple service instances that update the same aggregate
+
+The solution is for the service that sends the message to first store the message in the database as part of the transaction that updates the business entities. A separate process then sends the messages to the message broker.
+The participants in this pattern are:
+
+Sender - the service that sends the message
+Database - the database that stores the business entities and message outbox
+Message outbox - if it’s a relational database, this is a table that stores the messages to be sent. Otherwise, if it’s a NoSQL database, the outbox is a property of each database record (e.g. document or item)
+Message relay - sends the messages stored in the outbox to the message broker
