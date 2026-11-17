@@ -6,10 +6,10 @@ CREATE TABLE event_outbox (
     payload         JSONB,
     status          VARCHAR(16)  NOT NULL DEFAULT 'PENDING',
     attempts        INT          NOT NULL DEFAULT 0,
-    next_attempt_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_error      TEXT,
-    created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    sent_at         TIMESTAMP WITH TIME ZONE
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    sent_at         TIMESTAMPTZ
 );
 
 CREATE INDEX idx_event_outbox_status_next ON event_outbox (status, next_attempt_at);
