@@ -48,6 +48,10 @@ All commit messages must strictly adhere to the [Conventional Commits specificat
 ## 3. Documentation & Diagrams
 
 - **Documentation Root**: Requirements, architecture specifications, and roadmap progress live under `docs/`. Shared API and event contracts live under `contracts/` (`contracts/openapi.yml`, `contracts/events/`). Keep API contracts there rather than duplicating them in `docs/`, and keep `contracts/openapi.yml` in sync when adding or modifying HTTP endpoints.
+- **Backend Docs Structure (`docs/backend/`)**: Keep each file strictly within its single responsibility to avoid duplication:
+  - `docs/backend/backend-roadmap.md`: Master 6-phase overview and phase-level architectural defense rationale.
+  - `docs/backend/tasks.md`: Cross-team task tracker (Mobile, DevOps, and links to per-phase backend checklists).
+  - `docs/backend/v<N>/`: Per-phase documentation (`design.md` for package layout, endpoint index, phase-delta ERD, and index specs; `decisions-and-flows.md` for numbered engineering decisions, rejected alternatives, trade-offs, and Mermaid sequence/state diagrams; `checklist.md` for implementation and verification status).
 - **Diagrams as Code**: Architecture, flows, and ER diagrams must be maintained as code/vector assets (Mermaid, Excalidraw, draw.io) rather than bitmap screenshots.
 - **Self-Documenting Code**: Whoever builds a feature must document it:
   - What it does
@@ -81,13 +85,14 @@ The Spring Boot API (`apps/api`) strictly adheres to **Vertical Slice Architectu
 
 - **No Global Layer Dumps**: Never create root-level technical buckets like `com.sawt.controllers`, `com.sawt.services`, `com.sawt.repositories`, or `com.sawt.models`.
 - **Feature Slices (`com.sawt.<slice>`)**: Every business domain/capability lives in its own self-contained package cutting across all technical concerns (HTTP/gRPC endpoints, service/command handlers, JPA entities, Spring Data repositories, DTOs, and validation):
-  - `com.sawt.auth`: Authentication, token issuance/rotation, password management, email verification.
-  - `com.sawt.user`: User profiles, device registration, onboarding progression, and account state.
-  - `com.sawt.sync`: Local-first sync engine, tombstones, and conflict resolution (Phase 2).
+  - `com.sawt.auth`: Authentication, token issuance/rotation, password management, email verification (Phase 1).
+  - `com.sawt.user`: User profiles, device registration, onboarding progression, and account state (Phase 1).
+  - `com.sawt.sync`: Local-first LWW sync engine, tombstones, and conflict resolution (Phase 2).
+  - `com.sawt.account`: Data portability export (`ExportContributor`) and staged GDPR account erasure (`ErasureStep`) (Phase 2).
   - `com.sawt.translation`: Streaming translation gRPC gateway, session management, and metrics (Phase 3).
-  - `com.sawt.speech`: Speech-to-Text and Text-to-Speech endpoints (Phase 4).
-  - `com.sawt.backup`: E2EE encrypted backups and consent management (Phase 5).
-  - `com.sawt.dictionary`: Sign dictionary and video delivery (Phase 6).
+  - `com.sawt.speech` & `com.sawt.model`: Speech-to-Text / Text-to-Speech endpoints and signed model manifest delivery (Phase 4).
+  - `com.sawt.backup` & `com.sawt.consent`: E2EE encrypted backups and training consent management (Phase 5).
+  - `com.sawt.dictionary`, `com.sawt.call`, & `com.sawt.notification`: Sign dictionary, live in-call streaming, and FCM push (Phase 6).
 - **Shared Infrastructure (`com.sawt.common`)**: Reserved strictly for cross-cutting technical concerns and shared kernels:
   - `com.sawt.common.security`: Spring Security configuration, JWT issuance/validation, Argon2id password encoding, Bucket4j rate limiting, request ID filter, token hashing.
   - `com.sawt.common.exception`: Global exception handler (`@ControllerAdvice`), `ApiException`, standardized `ErrorResponse` envelope.
