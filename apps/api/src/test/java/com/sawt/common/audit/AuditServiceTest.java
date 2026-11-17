@@ -12,7 +12,6 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -44,8 +43,7 @@ class AuditServiceTest {
                 "reason", "BAD_PASSWORD",
                 "password", "plain-secret",
                 "refreshToken", "rt-123",
-                "apiSecret", "sec-456"
-        ));
+                "apiSecret", "sec-456"));
 
         List<AuditService.AuditEntryView> entries = auditService.findByEventType(AuditEventType.LOGIN_FAILED);
         assertThat(entries).hasSize(1);
