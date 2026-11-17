@@ -2,10 +2,8 @@ spring:
   application:
     name: sawt-api-test
   datasource:
-    url: jdbc:h2:mem:sawt_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
-    driver-class-name: org.h2.Driver
-    username: sa
-    password: ""
+    url: jdbc:tc:postgresql:17-alpine:///sawt_test?TC_DAEMON=true
+    driver-class-name: org.testcontainers.jdbc.ContainerDatabaseDriver
   jpa:
     open-in-view: false # disables Open Session in View (OSIV) in Spring Boot.
     hibernate:
