@@ -6,7 +6,7 @@ CREATE TABLE audit_log (
     ip_address VARCHAR(64),
     user_agent VARCHAR(512),
     metadata   JSONB,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_audit_log_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
 );
 
