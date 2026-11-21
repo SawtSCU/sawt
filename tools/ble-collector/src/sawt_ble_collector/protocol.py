@@ -27,6 +27,20 @@ IMU_STRUCT = struct.Struct("<6h")
 ACCEL_MG_PER_G = 1000.0
 GYRO_DECI_DPS_PER_DPS = 10.0
 
+# ---------------------------------------------------------------------------
+# Placeholder 8-channel SEMG PRO contract (UNVERIFIED)
+# Real SEMG PRO BLE UUIDs, payload layout, units, and sampling rate are NOT
+# yet specified under contracts/ble/. Override UUIDs in CLI/GUI when known.
+# ---------------------------------------------------------------------------
+SEMG_CONTRACT_VERSION = "semg-pro-placeholder-v0"
+SEMG_CONTRACT_STATUS = "placeholder_unverified"
+SEMG_CHANNEL_COUNT = 8
+DEFAULT_SEMG_DEVICE_NAME_TOKENS: tuple[str, ...] = ("semg", "emg", "armband", "sawt")
+DEFAULT_SEMG_SERVICE_UUID = "19B20000-E8F2-537E-4F6C-D104768A1214"
+DEFAULT_SEMG_CHAR_UUID = "19B20001-E8F2-537E-4F6C-D104768A1214"
+SEMG_PACKET_SIZE_BYTES = 16
+SEMG_STRUCT = struct.Struct("<8h")
+
 
 class PacketDecodeError(ValueError):
     """Raised when a received IMU BLE payload does not match the 12-byte format."""
@@ -107,3 +121,31 @@ def encode_imu_packet(sample: ImuSample) -> bytes:
         sample.gyro_y_deci_dps,
         sample.gyro_z_deci_dps,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class SemgSample:
+    """Decoded 8-channel sEMG sample (placeholder signed int16 raw counts)."""
+
+    channels: tuple[int, int, int, int, int, int, int, int]
+
+
+def decode_semg_packet(payload: bytes | bytearray | memoryview) -> SemgSample:
+    """Decode a 16-byte little-endian placeholder 8-channel sEMG payload.
+
+    Raises PacketDecodeError if payload length is not exactly 16 bytes.
+    """
+    view = memoryview(payload)
+    if len(view) != SEMG_PACKET_SIZE_BYTES:
+        raise PacketDecodeError(
+            f"Expected {SEMG_PACKET_SIZE_BYTES}-byte sEMG payload, received {len(view)} bytes"
+        )
+    unpacked = SEMG_STRUCT.unpack(view)
+    return SemgSample(channels=unpacked)  # type: ignore[arg-type]
+
+
+def encode_semg_packet(sample: SemgSample) -> bytes:
+    """Encode an 8-channel SemgSample into 16-byte little-endian wire format."""
+    if len(sample.channels) != SEMG_CHANNEL_COUNT:
+        raise ValueError(f"Expected {SEMG_CHANNEL_COUNT} sEMG channels")
+    return SEMG_STRUCT.pack(*sample.channels)

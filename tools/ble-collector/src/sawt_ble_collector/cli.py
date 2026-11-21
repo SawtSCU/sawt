@@ -11,17 +11,25 @@ import sys
 
 from sawt_ble_collector.ble_client import (
     CollectionSummary,
+    collect_dual_from_clients,
+    collect_dual_session,
     collect_from_client,
     collect_session,
     scan_devices,
+    scan_semg_devices,
 )
 from sawt_ble_collector.protocol import (
     DEFAULT_IMU_CHAR_UUID,
+    DEFAULT_SEMG_CHAR_UUID,
+    DEFAULT_SEMG_SERVICE_UUID,
     DEFAULT_SERVICE_UUID,
 )
 from sawt_ble_collector.simulator import (
     SIMULATED_DEVICE_ADDRESS,
     SIMULATED_DEVICE_NAME,
+    SIMULATED_SEMG_DEVICE_ADDRESS,
+    SIMULATED_SEMG_DEVICE_NAME,
+    SimulatedSemgProGattServer,
     SimulatedXiaoImuGattServer,
 )
 from sawt_ble_collector.storage import (
@@ -79,7 +87,17 @@ def build_parser() -> argparse.ArgumentParser:
     scan_parser.add_argument(
         "--simulate",
         action="store_true",
-        help="Return the built-in simulated XIAO-IMU device without using Bluetooth.",
+        help="Return the built-in simulated XIAO-IMU and SEMG-PRO devices without Bluetooth.",
+    )
+    scan_parser.add_argument(
+        "--semg",
+        action="store_true",
+        help="Scan using SEMG PRO matching/sorting instead of IMU.",
+    )
+    scan_parser.add_argument(
+        "--semg-service-uuid",
+        default=DEFAULT_SEMG_SERVICE_UUID,
+        help=f"SEMG PRO service UUID filter (placeholder: {DEFAULT_SEMG_SERVICE_UUID}).",
     )
 
     collect_parser = subparsers.add_parser(
@@ -120,15 +138,41 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"BLE IMU characteristic UUID (default: {DEFAULT_IMU_CHAR_UUID}).",
     )
     collect_parser.add_argument(
+        "--dual",
+        action="store_true",
+        help="Require and collect from both IMU and 8-channel SEMG PRO simultaneously.",
+    )
+    collect_parser.add_argument(
+        "--semg-device",
+        default=None,
+        help="Target SEMG PRO BLE address or advertised name (implies --dual).",
+    )
+    collect_parser.add_argument(
+        "--semg-service-uuid",
+        default=DEFAULT_SEMG_SERVICE_UUID,
+        help=f"SEMG PRO service UUID (placeholder: {DEFAULT_SEMG_SERVICE_UUID}).",
+    )
+    collect_parser.add_argument(
+        "--semg-char-uuid",
+        default=DEFAULT_SEMG_CHAR_UUID,
+        help=f"SEMG PRO characteristic UUID (placeholder: {DEFAULT_SEMG_CHAR_UUID}).",
+    )
+    collect_parser.add_argument(
         "--simulate",
         action="store_true",
-        help="Use the built-in in-process XIAO-IMU GATT server simulator instead of real BLE.",
+        help="Use the built-in in-process GATT server simulator(s) instead of real BLE.",
     )
     collect_parser.add_argument(
         "--sim-interval",
         type=float,
         default=0.1,
-        help="Notification interval in seconds for --simulate (default: 0.1).",
+        help="IMU notification interval in seconds for --simulate (default: 0.1).",
+    )
+    collect_parser.add_argument(
+        "--semg-sim-interval",
+        type=float,
+        default=0.02,
+        help="sEMG notification interval in seconds for --simulate --dual (default: 0.02).",
     )
     collect_parser.add_argument(
         "--sentence",
@@ -148,12 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
     collect_parser.add_argument(
         "--participant",
         default=None,
-        help="Anonymous participant code (e.g. P01 — never a real name).",
-    )
-    collect_parser.add_argument(
-        "--wearing-session",
-        default=None,
-        help="Armband wearing session ID (e.g. W01, W02) for repeated placements.",
+        help="Anonymous participant code (e.g. 1 or P01 — never a real name).",
     )
     collect_parser.add_argument(
         "--take",
@@ -171,16 +210,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Custom name for the recorded sample folder and CSV (<sample-name>_imu.csv). "
-            "If omitted, uses the structured naming convention when labeled."
-        ),
-    )
-    collect_parser.add_argument(
-        "--organize-by",
-        choices=("flat", "sentence", "dataset"),
-        default="flat",
-        help=(
-            "Folder organization: 'flat' (default), 'sentence' (<out>/<sentence_id>/...), "
-            "or 'dataset' (<out>/<sentence_id>/<P01_W01>/take-NN_.../)."
+            "If omitted, uses the structured dataset naming convention."
         ),
     )
 
@@ -211,12 +241,7 @@ def build_parser() -> argparse.ArgumentParser:
     label_parser.add_argument(
         "--participant",
         default=None,
-        help="Anonymous participant code (e.g. P01).",
-    )
-    label_parser.add_argument(
-        "--wearing-session",
-        default=None,
-        help="Wearing session ID (e.g. W01).",
+        help="Anonymous participant code (e.g. 1 or P01).",
     )
     label_parser.add_argument(
         "--take",
@@ -265,18 +290,36 @@ def _install_sigint_handler(stop_event: asyncio.Event) -> None:
 
 async def _run_scan(args: argparse.Namespace) -> int:
     if args.simulate:
-        print(
-            f"{SIMULATED_DEVICE_NAME}\t{SIMULATED_DEVICE_ADDRESS}\t"
-            f"RSSI=N/A\tservices=[{args.service_uuid}] (simulated)"
-        )
+        if args.semg:
+            print(
+                f"{SIMULATED_SEMG_DEVICE_NAME}\t{SIMULATED_SEMG_DEVICE_ADDRESS}\t"
+                f"RSSI=N/A\tservices=[{args.semg_service_uuid}] (simulated placeholder)"
+            )
+        else:
+            print(
+                f"{SIMULATED_DEVICE_NAME}\t{SIMULATED_DEVICE_ADDRESS}\t"
+                f"RSSI=N/A\tservices=[{args.service_uuid}] (simulated)"
+            )
+            print(
+                f"{SIMULATED_SEMG_DEVICE_NAME}\t{SIMULATED_SEMG_DEVICE_ADDRESS}\t"
+                f"RSSI=N/A\tservices=[{args.semg_service_uuid}] (simulated placeholder)"
+            )
         return 0
 
-    devices = await scan_devices(
-        timeout=args.timeout,
-        service_uuid=args.service_uuid,
-        include_all=args.include_all,
-        hide_unnamed=args.hide_unnamed,
-    )
+    if args.semg:
+        devices = await scan_semg_devices(
+            timeout=args.timeout,
+            service_uuid=args.semg_service_uuid,
+            include_all=args.include_all,
+            hide_unnamed=args.hide_unnamed,
+        )
+    else:
+        devices = await scan_devices(
+            timeout=args.timeout,
+            service_uuid=args.service_uuid,
+            include_all=args.include_all,
+            hide_unnamed=args.hide_unnamed,
+        )
     if not devices:
         print("No matching BLE devices found.")
         return 0
@@ -302,8 +345,6 @@ async def _run_collect(args: argparse.Namespace) -> int:
             sentence_id=args.sentence_id,
             gloss=args.gloss,
             participant_code=args.participant,
-            wearing_session=args.wearing_session,
-            organize_by=args.organize_by,
         )
 
     signing_label = SigningLabel.from_inputs(
@@ -311,51 +352,102 @@ async def _run_collect(args: argparse.Namespace) -> int:
         sentence_id=args.sentence_id,
         gloss=args.gloss,
         participant_code=args.participant,
-        wearing_session=args.wearing_session,
         take=take_num,
     )
+
+    use_dual = bool(args.dual or args.semg_device)
 
     summary: CollectionSummary
     if args.simulate:
         device_name = args.device or SIMULATED_DEVICE_NAME
-        async with SimulatedXiaoImuGattServer(
-            name=device_name,
-            service_uuid=args.service_uuid,
-            char_uuid=args.char_uuid,
-            interval_s=args.sim_interval,
-        ) as server:
-            summary = await collect_from_client(
-                server,
-                output_dir=args.output_dir,
+        if use_dual:
+            semg_name = args.semg_device or SIMULATED_SEMG_DEVICE_NAME
+            async with SimulatedXiaoImuGattServer(
+                name=device_name,
                 service_uuid=args.service_uuid,
                 char_uuid=args.char_uuid,
-                device_name=server.name,
-                device_address=server.address,
+                interval_s=args.sim_interval,
+            ) as imu_server, SimulatedSemgProGattServer(
+                name=semg_name,
+                service_uuid=args.semg_service_uuid,
+                char_uuid=args.semg_char_uuid,
+                interval_s=args.semg_sim_interval,
+            ) as semg_server:
+                summary = await collect_dual_from_clients(
+                    imu_server,
+                    semg_server,
+                    output_dir=args.output_dir,
+                    imu_service_uuid=args.service_uuid,
+                    imu_char_uuid=args.char_uuid,
+                    semg_service_uuid=args.semg_service_uuid,
+                    semg_char_uuid=args.semg_char_uuid,
+                    imu_device_name=imu_server.name,
+                    imu_device_address=imu_server.address,
+                    semg_device_name=semg_server.name,
+                    semg_device_address=semg_server.address,
+                    duration_s=args.duration,
+                    stop_event=stop_event,
+                    simulated=True,
+                    signing_label=signing_label,
+                    sample_name=args.sample_name,
+                )
+        else:
+            async with SimulatedXiaoImuGattServer(
+                name=device_name,
+                service_uuid=args.service_uuid,
+                char_uuid=args.char_uuid,
+                interval_s=args.sim_interval,
+            ) as server:
+                summary = await collect_from_client(
+                    server,
+                    output_dir=args.output_dir,
+                    service_uuid=args.service_uuid,
+                    char_uuid=args.char_uuid,
+                    device_name=server.name,
+                    device_address=server.address,
+                    duration_s=args.duration,
+                    stop_event=stop_event,
+                    simulated=True,
+                    signing_label=signing_label,
+                    sample_name=args.sample_name,
+                )
+    else:
+        if use_dual:
+            summary = await collect_dual_session(
+                imu_device_query=args.device,
+                semg_device_query=args.semg_device,
+                output_dir=args.output_dir,
                 duration_s=args.duration,
+                scan_timeout=args.scan_timeout,
+                imu_service_uuid=args.service_uuid,
+                imu_char_uuid=args.char_uuid,
+                semg_service_uuid=args.semg_service_uuid,
+                semg_char_uuid=args.semg_char_uuid,
                 stop_event=stop_event,
-                simulated=True,
                 signing_label=signing_label,
                 sample_name=args.sample_name,
-                organize_by=args.organize_by,
             )
-    else:
-        summary = await collect_session(
-            device_query=args.device,
-            output_dir=args.output_dir,
-            duration_s=args.duration,
-            scan_timeout=args.scan_timeout,
-            service_uuid=args.service_uuid,
-            char_uuid=args.char_uuid,
-            stop_event=stop_event,
-            signing_label=signing_label,
-            sample_name=args.sample_name,
-            organize_by=args.organize_by,
-        )
+        else:
+            summary = await collect_session(
+                device_query=args.device,
+                output_dir=args.output_dir,
+                duration_s=args.duration,
+                scan_timeout=args.scan_timeout,
+                service_uuid=args.service_uuid,
+                char_uuid=args.char_uuid,
+                stop_event=stop_event,
+                signing_label=signing_label,
+                sample_name=args.sample_name,
+            )
 
     print(f"Session saved to: {summary.session_dir}")
-    print(f"  Data CSV:           {summary.csv_path.name}")
+    print(f"  IMU CSV:            {summary.csv_path.name}")
+    if summary.semg_csv_path is not None:
+        print(f"  sEMG CSV:           {summary.semg_csv_path.name}")
     print(f"  Metadata JSON:      {summary.metadata_path.name}")
-    print(f"  Packets received:   {summary.packets_received}")
+    print(f"  IMU packets:        {summary.packets_received}")
+    if summary.semg_csv_path is not None:
+        print(f"  sEMG packets:       {summary.semg_packets_received}")
     print(f"  Malformed dropped:  {summary.malformed_packets_dropped}")
     return 0
 
@@ -381,12 +473,11 @@ def main(argv: list[str] | None = None) -> int:
                 sentence_id=args.sentence_id,
                 gloss=args.gloss,
                 participant_code=args.participant,
-                wearing_session=args.wearing_session,
                 take=args.take,
             )
             if label is None:
                 parser.error(
-                    "Provide at least one of --sentence, --sentence-id, --gloss, --participant, --wearing-session, or --take."
+                    "Provide at least one of --sentence, --sentence-id, --gloss, --participant, or --take."
                 )
             updated = update_session_label(args.session_dir, label)
             print(f"Updated signing_label in {args.session_dir / 'metadata.json'}:")

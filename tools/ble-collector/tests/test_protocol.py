@@ -10,8 +10,12 @@ from sawt_ble_collector.protocol import (
     IMU_PACKET_SIZE_BYTES,
     ImuSample,
     PacketDecodeError,
+    SEMG_PACKET_SIZE_BYTES,
+    SemgSample,
     decode_imu_packet,
+    decode_semg_packet,
     encode_imu_packet,
+    encode_semg_packet,
 )
 
 
@@ -77,3 +81,17 @@ def test_decode_rejects_wrong_packet_lengths(length: int) -> None:
     payload = bytes(range(length))
     with pytest.raises(PacketDecodeError, match=f"received {length} bytes"):
         decode_imu_packet(payload)
+
+
+def test_decode_semg_packet_signed_8_channels() -> None:
+    expected = SemgSample(channels=(-32768, -500, -1, 0, 1, 250, 1500, 32767))
+    raw = encode_semg_packet(expected)
+    assert len(raw) == SEMG_PACKET_SIZE_BYTES
+    assert decode_semg_packet(raw) == expected
+    assert decode_semg_packet(bytearray(raw)) == expected
+
+
+@pytest.mark.parametrize("length", [0, 8, 15, 17, 24])
+def test_decode_semg_rejects_wrong_packet_lengths(length: int) -> None:
+    with pytest.raises(PacketDecodeError, match=f"received {length} bytes"):
+        decode_semg_packet(bytes(length))

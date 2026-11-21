@@ -89,7 +89,6 @@ def test_signing_label_new_and_existing_session(tmp_path: Path) -> None:
         sentence_id="esl-001",
         gloss="SALAM_ALAYKUM",
         participant_code=None,
-        wearing_session=None,
         take=None,
     )
 
@@ -107,7 +106,6 @@ def test_signing_label_new_and_existing_session(tmp_path: Path) -> None:
         "sentence_text": "السلام عليكم",
         "gloss": "SALAM_ALAYKUM",
         "participant_code": None,
-        "wearing_session": None,
         "take": None,
     }
 
@@ -124,17 +122,17 @@ def test_signing_label_new_and_existing_session(tmp_path: Path) -> None:
         "sentence_text": "صباح الخير",
         "gloss": None,
         "participant_code": None,
-        "wearing_session": None,
         "take": 2,
     }
     reloaded = json.loads((session_dir / "metadata.json").read_text(encoding="utf-8"))
     assert reloaded["signing_label"] == updated["signing_label"]
 
 
-def test_custom_sample_name_collision_safe_and_organize_by_sentence(tmp_path: Path) -> None:
+def test_custom_sample_name_collision_safe_and_dataset_path(tmp_path: Path) -> None:
     label = SigningLabel.from_inputs(
         sentence_id="esl-010",
         gloss="HELLO",
+        participant_code=1,
         take=1,
     )
     with SessionWriter(
@@ -143,12 +141,11 @@ def test_custom_sample_name_collision_safe_and_organize_by_sentence(tmp_path: Pa
         characteristic_uuid=DEFAULT_IMU_CHAR_UUID,
         signing_label=label,
         sample_name="my custom/sample",
-        organize_by="sentence",
     ) as w1:
         dir1 = w1.session_dir
         csv1 = w1.csv_path
 
-    assert dir1.parent == tmp_path / "esl-010"
+    assert dir1.parent == tmp_path / "esl-010" / "P01"
     assert dir1.name == "my_custom_sample"
     assert csv1.name == "my_custom_sample_imu.csv"
 
@@ -159,11 +156,10 @@ def test_custom_sample_name_collision_safe_and_organize_by_sentence(tmp_path: Pa
         characteristic_uuid=DEFAULT_IMU_CHAR_UUID,
         signing_label=label,
         sample_name="my custom/sample",
-        organize_by="sentence",
     ) as w2:
         dir2 = w2.session_dir
 
-    assert dir2.parent == tmp_path / "esl-010"
+    assert dir2.parent == tmp_path / "esl-010" / "P01"
     assert dir2.name == "my_custom_sample_02"
 
     # Auto naming convention when sample_name is omitted
@@ -172,15 +168,13 @@ def test_custom_sample_name_collision_safe_and_organize_by_sentence(tmp_path: Pa
         service_uuid=DEFAULT_SERVICE_UUID,
         characteristic_uuid=DEFAULT_IMU_CHAR_UUID,
         signing_label=label,
-        organize_by="sentence",
     ) as w3:
         dir3 = w3.session_dir
         csv3 = w3.csv_path
 
-    assert dir3.parent == tmp_path / "esl-010"
-    assert dir3.name.startswith("esl-010_HELLO_take-01_")
-    assert csv3.name.startswith("esl-010_HELLO_take-01_")
-    assert csv3.name.endswith("_imu.csv")
+    assert dir3.parent == tmp_path / "esl-010" / "P01"
+    assert dir3.name.startswith("take-01_")
+    assert csv3.name == "esl-010_P01_take-01_imu.csv"
 
 
 def test_dataset_organization_auto_take_index_and_quality_update(tmp_path: Path) -> None:
@@ -189,8 +183,6 @@ def test_dataset_organization_auto_take_index_and_quality_update(tmp_path: Path)
             tmp_path,
             sentence_id="esl-001",
             participant_code="P01",
-            wearing_session="W01",
-            organize_by="dataset",
         )
         == 1
     )
@@ -200,7 +192,6 @@ def test_dataset_organization_auto_take_index_and_quality_update(tmp_path: Path)
         sentence_text="السلام عليكم",
         gloss="SALAM",
         participant_code="P01",
-        wearing_session="W01",
         take=1,
     )
     with SessionWriter(
@@ -208,7 +199,6 @@ def test_dataset_organization_auto_take_index_and_quality_update(tmp_path: Path)
         service_uuid=DEFAULT_SERVICE_UUID,
         characteristic_uuid=DEFAULT_IMU_CHAR_UUID,
         signing_label=lbl1,
-        organize_by="dataset",
     ) as w1:
         w1.write_sample(
             ImuSample(0, 0, 1000, 0, 0, 0),
@@ -218,17 +208,15 @@ def test_dataset_organization_auto_take_index_and_quality_update(tmp_path: Path)
         dir1 = w1.session_dir
         csv1 = w1.csv_path
 
-    assert dir1.parent == tmp_path / "esl-001" / "P01_W01"
+    assert dir1.parent == tmp_path / "esl-001" / "P01"
     assert dir1.name.startswith("take-01_")
-    assert csv1.name == "esl-001_P01_W01_take-01_imu.csv"
+    assert csv1.name == "esl-001_P01_take-01_imu.csv"
 
     assert (
         next_take_number(
             tmp_path,
             sentence_id="esl-001",
             participant_code="P01",
-            wearing_session="W01",
-            organize_by="dataset",
         )
         == 2
     )
@@ -242,7 +230,16 @@ def test_dataset_organization_auto_take_index_and_quality_update(tmp_path: Path)
     assert len(rows) == 1
     assert rows[0]["sentence_id"] == "esl-001"
     assert rows[0]["participant_code"] == "P01"
-    assert rows[0]["wearing_session"] == "W01"
     assert rows[0]["take"] == "1"
     assert rows[0]["quality_status"] == "discarded"
     assert rows[0]["packets_received"] == "1"
+
+
+def test_person_counter_formatting() -> None:
+    lbl = SigningLabel.from_inputs(
+        sentence_id="esl-001",
+        participant_code="2",
+        take=1,
+    )
+    assert lbl is not None
+    assert lbl.participant_code == "P02"

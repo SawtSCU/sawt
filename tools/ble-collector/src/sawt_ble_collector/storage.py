@@ -19,28 +19,46 @@ from sawt_ble_collector.protocol import (
     CONTRACT_VERSION,
     IMU_PACKET_SIZE_BYTES,
     ImuSample,
+    SEMG_CONTRACT_STATUS,
+    SEMG_CONTRACT_VERSION,
+    SEMG_PACKET_SIZE_BYTES,
+    SemgSample,
 )
 
 DATA_FILENAME = "imu_packets.csv"
+SEMG_DATA_FILENAME = "semg_packets.csv"
 METADATA_FILENAME = "metadata.json"
 INDEX_FILENAME = "index.csv"
 
-OrganizeBy = Literal["flat", "sentence", "dataset"]
-QualityStatus = Literal["valid", "discarded"]
+QualityStatus = Literal["pending", "valid", "discarded"]
 _UNSAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _TAKE_DIR_RE = re.compile(r"(?:^|_)take-(\d+)(?:_|$)")
+
+SEMG_CSV_COLUMNS: tuple[str, ...] = (
+    "host_receive_utc",
+    "host_receive_monotonic_ns",
+    "ch1",
+    "ch2",
+    "ch3",
+    "ch4",
+    "ch5",
+    "ch6",
+    "ch7",
+    "ch8",
+)
 
 INDEX_COLUMNS: tuple[str, ...] = (
     "session_dir",
     "data_file",
+    "semg_file",
     "sentence_id",
     "gloss",
     "sentence_text",
     "participant_code",
-    "wearing_session",
     "take",
     "quality_status",
     "packets_received",
+    "semg_packets_received",
     "malformed_packets_dropped",
     "simulated",
     "session_start_utc",
@@ -81,19 +99,37 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def format_person_code(value: int | str | None) -> str | None:
+    """Format an integer or string person counter as an anonymous code (e.g. 1 -> 'P01')."""
+    if value is None:
+        return None
+    if isinstance(value, int):
+        if value <= 0:
+            raise ValueError("person id counter must be a positive integer")
+        return f"P{value:02d}"
+    text = value.strip()
+    if not text:
+        return None
+    if text.isdigit():
+        num = int(text)
+        if num <= 0:
+            raise ValueError("person id counter must be a positive integer")
+        return f"P{num:02d}"
+    return text
+
+
 @dataclass(frozen=True, slots=True)
 class SigningLabel:
     """Optional sentence/sign annotation relating a recording to what was signed.
 
-    participant_code and wearing_session use anonymous codes (e.g. P01, W01)
-    and never participant names or direct personal identifiers.
+    participant_code uses an anonymous code (e.g. P01) and never participant
+    names or direct personal identifiers.
     """
 
     sentence_text: str | None = None
     sentence_id: str | None = None
     gloss: str | None = None
     participant_code: str | None = None
-    wearing_session: str | None = None
     take: int | None = None
 
     @classmethod
@@ -103,16 +139,14 @@ class SigningLabel:
         sentence_text: str | None = None,
         sentence_id: str | None = None,
         gloss: str | None = None,
-        participant_code: str | None = None,
-        wearing_session: str | None = None,
+        participant_code: int | str | None = None,
         take: int | None = None,
     ) -> SigningLabel | None:
         """Normalize whitespace and return None if all fields are empty."""
         norm_text = sentence_text.strip() if sentence_text else None
         norm_id = sentence_id.strip() if sentence_id else None
         norm_gloss = gloss.strip() if gloss else None
-        norm_participant = participant_code.strip() if participant_code else None
-        norm_wearing = wearing_session.strip() if wearing_session else None
+        norm_participant = format_person_code(participant_code)
         if take is not None and take <= 0:
             raise ValueError("take must be a positive integer")
         if not any(
@@ -121,7 +155,6 @@ class SigningLabel:
                 norm_id,
                 norm_gloss,
                 norm_participant,
-                norm_wearing,
                 take is not None,
             )
         ):
@@ -131,7 +164,6 @@ class SigningLabel:
             sentence_id=norm_id or None,
             gloss=norm_gloss or None,
             participant_code=norm_participant or None,
-            wearing_session=norm_wearing or None,
             take=take,
         )
 
@@ -141,7 +173,6 @@ class SigningLabel:
             "sentence_text": self.sentence_text,
             "gloss": self.gloss,
             "participant_code": self.participant_code,
-            "wearing_session": self.wearing_session,
             "take": self.take,
         }
 
@@ -152,35 +183,19 @@ def sanitize_name_component(value: str, *, fallback: str = "sample") -> str:
     return cleaned or fallback
 
 
-def _participant_wearing_segment(signing_label: SigningLabel | None) -> str:
-    if signing_label is None:
+def _participant_segment(signing_label: SigningLabel | None) -> str:
+    if signing_label is None or not signing_label.participant_code:
         return "session"
-    p = (
-        sanitize_name_component(signing_label.participant_code)
-        if signing_label.participant_code
-        else None
-    )
-    w = (
-        sanitize_name_component(signing_label.wearing_session)
-        if signing_label.wearing_session
-        else None
-    )
-    if p and w:
-        return f"{p}_{w}"
-    return p or w or "session"
+    return sanitize_name_component(signing_label.participant_code)
 
 
 def resolve_target_parent(
     output_root: Path,
     *,
-    organize_by: OrganizeBy,
     signing_label: SigningLabel | None,
 ) -> Path:
-    """Resolve the parent directory where the session folder will be created."""
+    """Resolve `<output_root>/<sentence_id_or_unlabeled>/<P01_or_session>`."""
     base_root = Path(output_root)
-    if organize_by == "flat":
-        return base_root
-
     group_raw = (
         signing_label.sentence_id or signing_label.gloss
         if signing_label is not None
@@ -191,14 +206,8 @@ def resolve_target_parent(
         if group_raw
         else "unlabeled"
     )
-    if organize_by == "sentence":
-        return base_root / sentence_dir
-
-    if organize_by == "dataset":
-        pw_dir = _participant_wearing_segment(signing_label)
-        return base_root / sentence_dir / pw_dir
-
-    raise ValueError("organize_by must be 'flat', 'sentence', or 'dataset'")
+    p_dir = _participant_segment(signing_label)
+    return base_root / sentence_dir / p_dir
 
 
 def next_take_number(
@@ -206,20 +215,15 @@ def next_take_number(
     *,
     sentence_id: str | None = None,
     gloss: str | None = None,
-    participant_code: str | None = None,
-    wearing_session: str | None = None,
-    organize_by: OrganizeBy = "dataset",
+    participant_code: int | str | None = None,
 ) -> int:
-    """Return the next 1-based Take # for the given sentence/participant/wearing group."""
+    """Return the next 1-based Take # for the given sentence/person group."""
     probe_label = SigningLabel.from_inputs(
         sentence_id=sentence_id,
         gloss=gloss,
         participant_code=participant_code,
-        wearing_session=wearing_session,
     )
-    target_parent = resolve_target_parent(
-        output_root, organize_by=organize_by, signing_label=probe_label
-    )
+    target_parent = resolve_target_parent(output_root, signing_label=probe_label)
     if not target_parent.is_dir():
         return 1
 
@@ -251,16 +255,15 @@ def build_session_names(
     short_id: str,
     sample_name: str | None = None,
     signing_label: SigningLabel | None = None,
-    organize_by: OrganizeBy = "flat",
 ) -> tuple[str, str]:
-    """Build (folder_name, csv_filename) using the data-collection naming convention."""
+    """Build (folder_name, csv_filename) using the dataset naming convention."""
     stamp = started_at.strftime("%Y%m%dT%H%M%SZ")
 
     if sample_name and sample_name.strip():
         base = sanitize_name_component(sample_name, fallback="sample")
         return base, f"{base}_imu.csv"
 
-    if organize_by == "dataset" and signing_label is not None:
+    if signing_label is not None:
         take_str = (
             f"take-{signing_label.take:02d}"
             if signing_label.take is not None
@@ -271,29 +274,12 @@ def build_session_names(
             csv_parts.append(sanitize_name_component(signing_label.sentence_id))
         elif signing_label.gloss:
             csv_parts.append(sanitize_name_component(signing_label.gloss))
-        pw = _participant_wearing_segment(signing_label)
-        if pw != "session":
-            csv_parts.append(pw)
+        p = _participant_segment(signing_label)
+        if p != "session":
+            csv_parts.append(p)
         csv_parts.append(take_str)
         csv_stem = "_".join(csv_parts)
         return f"{take_str}_{stamp}_{short_id}", f"{csv_stem}_imu.csv"
-
-    parts: list[str] = []
-    if signing_label is not None:
-        if signing_label.sentence_id:
-            parts.append(sanitize_name_component(signing_label.sentence_id))
-        if signing_label.gloss:
-            parts.append(sanitize_name_component(signing_label.gloss))
-        if signing_label.participant_code:
-            parts.append(sanitize_name_component(signing_label.participant_code))
-        if signing_label.wearing_session:
-            parts.append(sanitize_name_component(signing_label.wearing_session))
-        if signing_label.take is not None:
-            parts.append(f"take-{signing_label.take:02d}")
-
-    if parts:
-        stem = "_".join(parts)
-        return f"{stem}_{stamp}_{short_id}", f"{stem}_{stamp}_imu.csv"
 
     return f"session_{stamp}_{short_id}", DATA_FILENAME
 
@@ -346,14 +332,15 @@ def upsert_index_row(
     new_row: dict[str, str] = {
         "session_dir": rel_dir,
         "data_file": str(metadata.get("data_file") or ""),
+        "semg_file": str(metadata.get("semg_file") or ""),
         "sentence_id": str(label_dict.get("sentence_id") or ""),
         "gloss": str(label_dict.get("gloss") or ""),
         "sentence_text": str(label_dict.get("sentence_text") or ""),
         "participant_code": str(label_dict.get("participant_code") or ""),
-        "wearing_session": str(label_dict.get("wearing_session") or ""),
         "take": str(label_dict.get("take") if label_dict.get("take") is not None else ""),
         "quality_status": str(metadata.get("quality_status") or "valid"),
         "packets_received": str(metadata.get("packets_received") or 0),
+        "semg_packets_received": str(metadata.get("semg_packets_received") or 0),
         "malformed_packets_dropped": str(metadata.get("malformed_packets_dropped") or 0),
         "simulated": str(bool(metadata.get("simulated", False))).lower(),
         "session_start_utc": str(metadata.get("session_start_utc") or ""),
@@ -413,9 +400,9 @@ def update_session_quality(
     *,
     output_root: Path | None = None,
 ) -> dict[str, object]:
-    """Update quality_status ('valid' or 'discarded') in metadata.json and index.csv."""
-    if quality_status not in ("valid", "discarded"):
-        raise ValueError("quality_status must be 'valid' or 'discarded'")
+    """Update quality_status ('pending', 'valid', or 'discarded') in metadata.json and index.csv."""
+    if quality_status not in ("pending", "valid", "discarded"):
+        raise ValueError("quality_status must be 'pending', 'valid', or 'discarded'")
 
     metadata_path = Path(session_dir) / METADATA_FILENAME
     if not metadata_path.is_file():
@@ -452,14 +439,17 @@ class SessionWriter:
         simulated: bool = False,
         signing_label: SigningLabel | None = None,
         sample_name: str | None = None,
-        organize_by: OrganizeBy = "flat",
         quality_status: QualityStatus = "valid",
+        enable_semg: bool = False,
+        semg_service_uuid: str | None = None,
+        semg_characteristic_uuid: str | None = None,
+        semg_device_name: str | None = None,
+        semg_device_address: str | None = None,
+        semg_firmware_version: str | None = None,
         flush_every: int = 10,
     ) -> None:
-        if organize_by not in ("flat", "sentence", "dataset"):
-            raise ValueError("organize_by must be 'flat', 'sentence', or 'dataset'")
-        if quality_status not in ("valid", "discarded"):
-            raise ValueError("quality_status must be 'valid' or 'discarded'")
+        if quality_status not in ("pending", "valid", "discarded"):
+            raise ValueError("quality_status must be 'pending', 'valid', or 'discarded'")
 
         self.output_root = Path(output_root)
         self.started_at = datetime.now(timezone.utc)
@@ -472,12 +462,10 @@ class SessionWriter:
             short_id=short_id,
             sample_name=sample_name,
             signing_label=signing_label,
-            organize_by=organize_by,
         )
 
         target_parent = resolve_target_parent(
             self.output_root,
-            organize_by=organize_by,
             signing_label=signing_label,
         )
 
@@ -485,7 +473,6 @@ class SessionWriter:
         self.data_filename = csv_filename
         self.csv_path = self.session_dir / csv_filename
         self.metadata_path = self.session_dir / METADATA_FILENAME
-        self.organize_by = organize_by
         self.quality_status: QualityStatus = quality_status
         self.sample_name = sample_name.strip() if sample_name and sample_name.strip() else None
 
@@ -499,14 +486,40 @@ class SessionWriter:
         self.signing_label = signing_label
         self._flush_every = max(1, flush_every)
 
+        self.enable_semg = enable_semg
+        self.semg_service_uuid = semg_service_uuid
+        self.semg_characteristic_uuid = semg_characteristic_uuid
+        self.semg_device_name = semg_device_name
+        self.semg_device_address = semg_device_address
+        self.semg_firmware_version = semg_firmware_version
+        self.semg_filename: str | None = None
+        self.semg_csv_path: Path | None = None
+        self._semg_csv_file: TextIO | None = None
+        self._semg_writer = None
+
         self.packets_received = 0
         self.malformed_packets_dropped = 0
+        self.semg_packets_received = 0
+        self.semg_malformed_packets_dropped = 0
         self._closed = False
 
         self._csv_file: TextIO = self.csv_path.open("w", encoding="utf-8", newline="")
         self._writer = csv.writer(self._csv_file)
         self._writer.writerow(CSV_COLUMNS)
         self._csv_file.flush()
+
+        if self.enable_semg:
+            if csv_filename.endswith("_imu.csv"):
+                self.semg_filename = csv_filename[:-8] + "_semg.csv"
+            else:
+                self.semg_filename = SEMG_DATA_FILENAME
+            self.semg_csv_path = self.session_dir / self.semg_filename
+            self._semg_csv_file = self.semg_csv_path.open(
+                "w", encoding="utf-8", newline=""
+            )
+            self._semg_writer = csv.writer(self._semg_csv_file)
+            self._semg_writer.writerow(SEMG_CSV_COLUMNS)
+            self._semg_csv_file.flush()
 
     def write_sample(
         self,
@@ -545,6 +558,34 @@ class SessionWriter:
         """Increment the counter of malformed payloads rejected during collection."""
         self.malformed_packets_dropped += 1
 
+    def write_semg_sample(
+        self,
+        sample: SemgSample,
+        *,
+        host_receive_utc: str,
+        host_receive_monotonic_ns: int,
+    ) -> None:
+        """Append one decoded 8-channel sEMG packet with host receive timestamps."""
+        if self._closed:
+            raise RuntimeError("Cannot write to a closed SessionWriter")
+        if self._semg_writer is None or self._semg_csv_file is None:
+            raise RuntimeError("SessionWriter was not initialized with enable_semg=True")
+
+        self._semg_writer.writerow(
+            (
+                host_receive_utc,
+                host_receive_monotonic_ns,
+                *sample.channels,
+            )
+        )
+        self.semg_packets_received += 1
+        if self.semg_packets_received % self._flush_every == 0:
+            self._semg_csv_file.flush()
+
+    def record_semg_malformed_packet(self) -> None:
+        """Increment the counter of malformed sEMG payloads rejected during collection."""
+        self.semg_malformed_packets_dropped += 1
+
     def build_metadata(self) -> dict[str, object]:
         """Build the metadata dictionary written to metadata.json."""
         device_info: dict[str, str | None] = {}
@@ -553,10 +594,24 @@ class SessionWriter:
         if self.device_address is not None:
             device_info["address"] = self.device_address
 
-        return {
+        semg_device_info: dict[str, str | None] = {}
+        if self.semg_device_name is not None:
+            semg_device_info["name"] = self.semg_device_name
+        if self.semg_device_address is not None:
+            semg_device_info["address"] = self.semg_device_address
+
+        modality = "imu_and_semg_placeholder" if self.enable_semg else "imu_only"
+        modality_note = (
+            "Dual-sensor recording: 6-axis IMU + 8-channel sEMG (placeholder_unverified). "
+            "Real SEMG PRO BLE UUIDs, payload layout, units, and sampling rate are not yet specified."
+            if self.enable_semg
+            else MODALITY_NOTE
+        )
+
+        meta: dict[str, object] = {
             "contract_version": self.contract_version,
-            "modality": "imu_only",
-            "modality_note": MODALITY_NOTE,
+            "modality": modality,
+            "modality_note": modality_note,
             "timing_note": TIMING_NOTE,
             "simulated": self.simulated,
             "service_uuid": self.service_uuid,
@@ -569,7 +624,6 @@ class SessionWriter:
             "malformed_packets_dropped": self.malformed_packets_dropped,
             "quality_status": self.quality_status,
             "sample_name": self.sample_name,
-            "organize_by": self.organize_by,
             "signing_label": (
                 self.signing_label.to_dict() if self.signing_label is not None else None
             ),
@@ -592,14 +646,43 @@ class SessionWriter:
             "csv_columns": list(CSV_COLUMNS),
         }
 
+        if self.enable_semg:
+            meta["semg"] = {
+                "contract_version": SEMG_CONTRACT_VERSION,
+                "contract_status": SEMG_CONTRACT_STATUS,
+                "service_uuid": self.semg_service_uuid,
+                "characteristic_uuid": self.semg_characteristic_uuid,
+                "device": semg_device_info,
+                "firmware_version": self.semg_firmware_version,
+                "packets_received": self.semg_packets_received,
+                "malformed_packets_dropped": self.semg_malformed_packets_dropped,
+                "payload_format": {
+                    "size_bytes": SEMG_PACKET_SIZE_BYTES,
+                    "endianness": "little",
+                    "struct_format": "<8h",
+                    "channels": 8,
+                    "unit": "raw_int16_placeholder",
+                },
+                "data_file": self.semg_filename,
+                "csv_columns": list(SEMG_CSV_COLUMNS),
+            }
+            meta["semg_file"] = self.semg_filename
+            meta["semg_packets_received"] = self.semg_packets_received
+
+        return meta
+
     def close(self) -> dict[str, object]:
         """Flush/close the CSV file and write metadata.json. Idempotent."""
         if not self._closed:
             self.session_end_utc = utc_now_iso()
             try:
                 self._csv_file.flush()
+                if self._semg_csv_file is not None:
+                    self._semg_csv_file.flush()
             finally:
                 self._csv_file.close()
+                if self._semg_csv_file is not None:
+                    self._semg_csv_file.close()
                 self._closed = True
 
             metadata = self.build_metadata()

@@ -67,12 +67,12 @@ Auto-select when a single `XIAO-IMU` / `Sawt` device is advertising, or select e
 # Collect until Ctrl+C (cleanly stops notify, disconnects, flushes CSV, writes metadata.json)
 sawt-ble-collector collect --device XIAO-IMU --output-dir ./sessions
 
-# Dataset mode: organizes into ./sessions/<sentence_id>/<P01_W01>/take-01_<UTC>_<id>/
+# Dataset collection: organizes into ./sessions/<sentence_id>/<P01>/take-01_<UTC>_<id>/
 # with auto-incremented Take # and updates ./sessions/index.csv
-sawt-ble-collector collect --device XIAO-IMU --output-dir ./sessions --duration 10 --sentence-id esl-001 --sentence "السلام عليكم" --gloss SALAM_ALAYKUM --participant P01 --wearing-session W01 --auto-take --organize-by dataset
+sawt-ble-collector collect --device XIAO-IMU --output-dir ./sessions --duration 10 --sentence-id esl-001 --sentence "السلام عليكم" --gloss SALAM_ALAYKUM --participant 1 --auto-take
 
 # Mark a take as discarded (without deleting files) or valid in metadata.json & index.csv
-sawt-ble-collector quality ./sessions/esl-001/P01_W01/take-01_... --status discarded
+sawt-ble-collector quality ./sessions/esl-001/P01/take-01_... --status discarded
 
 # Or specify an explicit sample name (saves to ./sessions/salam_take1/salam_take1_imu.csv)
 sawt-ble-collector collect --device XIAO-IMU --output-dir ./sessions --duration 10 --sample-name salam_take1
@@ -98,8 +98,12 @@ sawt-ble-collector-gui
 Because Bleak is a BLE central library only (and Windows cannot loop back a local GATT peripheral to a central on the same adapter), the tool includes an in-process `XIAO-IMU` GATT server simulator matching the `ArduinoBLE` sketch:
 
 ```bash
-sawt-ble-collector scan --simulate
-sawt-ble-collector collect --simulate --duration 3 --output-dir ./sessions
+# Scan for both IMU and SEMG PRO devices (or use --semg for SEMG-first sorting)
+sawt-ble-collector scan
+sawt-ble-collector scan --semg
+
+# Dual-sensor simulated recording (IMU + 8-channel SEMG PRO placeholder)
+sawt-ble-collector collect --simulate --dual --duration 3 --output-dir ./sessions --sentence-id esl-001 --participant 1 --auto-take
 ```
 
 Simulated sessions set `"simulated": true` in `metadata.json` so they are never confused with real hardware recordings.
@@ -110,11 +114,10 @@ Simulated sessions set `"simulated": true` in `metadata.json` so they are never 
 
 By default (`--organize-by flat` with no custom name or label), each run creates `<output-dir>/session_<YYYYMMDDTHHMMSSZ>_<8-hex>/imu_packets.csv` + `metadata.json`.
 
-For structured dataset collection, you can control naming and folder organization:
-- **Dataset mode (`--organize-by dataset`, GUI default):** Organizes recordings into `<output-dir>/<sentence_id>/<P01_W01>/take-<NN>_<UTC>_<8-hex>/<sentence_id>_<P01_W01>_take-<NN>_imu.csv`, auto-incrementing `Take #` (`--auto-take`) and maintaining `<output-dir>/index.csv` with `quality_status` (`valid` or `discarded`).
+For structured dataset collection, recordings are organized consistently under `<output-dir>`:
+- **Dataset hierarchy:** `<output-dir>/<sentence_id_or_unlabeled>/<P01_or_session>/take-<NN>_<UTC>_<8-hex>/<sentence_id>_<P01>_take-<NN>_imu.csv`, auto-incrementing `Take #` (`--auto-take`) and maintaining `<output-dir>/index.csv` with `quality_status` (`pending`, `valid`, or `discarded`).
 - **Sentence Prompt Lists (`sentences.example.json`):** Load a `.json` or `.csv` prompt list in the GUI (`Load Prompts...`) to step through target sentences with **Next Sentence**.
-- **Custom sample name (`--sample-name <name>`):** Creates `<sanitized_name>/<sanitized_name>_imu.csv` (automatically appending `_02`, `_03`, ... if the folder already exists so recordings are never overwritten).
-- **Sentence folder mode (`--organize-by sentence`):** Groups recordings into `<output-dir>/<sentence_id>/...` (or `<output-dir>/unlabeled/...` when no sentence ID/gloss is set).
+- **Custom sample name (`--sample-name <name>`):** Overrides the folder/CSV name with `<sanitized_name>/<sanitized_name>_imu.csv` (automatically appending `_02`, `_03`, ... if the folder already exists so recordings are never overwritten).
 
 ### `imu_packets.csv` (or `<sample_name>_imu.csv`)
 

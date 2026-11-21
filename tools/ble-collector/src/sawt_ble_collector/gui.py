@@ -19,25 +19,33 @@ from typing import Any
 from sawt_ble_collector.ble_client import (
     CollectionSummary,
     DiscoveredDevice,
-    collect_from_client,
-    collect_session,
+    collect_dual_from_clients,
+    collect_dual_session,
     is_sawt_device,
+    is_semg_device,
     scan_devices,
 )
 from sawt_ble_collector.protocol import (
     CONTRACT_VERSION,
     DEFAULT_IMU_CHAR_UUID,
+    DEFAULT_SEMG_CHAR_UUID,
+    DEFAULT_SEMG_SERVICE_UUID,
     DEFAULT_SERVICE_UUID,
     ImuSample,
+    SEMG_CHANNEL_COUNT,
+    SEMG_CONTRACT_VERSION,
+    SemgSample,
 )
 from sawt_ble_collector.prompts import PromptSentence, load_prompt_list
 from sawt_ble_collector.simulator import (
     SIMULATED_DEVICE_ADDRESS,
     SIMULATED_DEVICE_NAME,
+    SIMULATED_SEMG_DEVICE_ADDRESS,
+    SIMULATED_SEMG_DEVICE_NAME,
+    SimulatedSemgProGattServer,
     SimulatedXiaoImuGattServer,
 )
 from sawt_ble_collector.storage import (
-    OrganizeBy,
     QualityStatus,
     SigningLabel,
     next_take_number,
@@ -58,16 +66,101 @@ def format_device_label(
     device: DiscoveredDevice,
     *,
     service_uuid: str = DEFAULT_SERVICE_UUID,
+    semg_mode: bool = False,
 ) -> str:
     """Format a DiscoveredDevice for display in the GUI device selector."""
     name = device.name.strip() if device.name and device.name.strip() else "Unnamed"
     rssi = f"{device.rssi} dBm" if device.rssi is not None else "N/A"
-    prefix = (
-        "★ "
-        if is_sawt_device(device.name, device.service_uuids, service_uuid=service_uuid)
-        else ""
+    matched = (
+        is_semg_device(device.name, device.service_uuids, service_uuid=service_uuid)
+        if semg_mode
+        else is_sawt_device(device.name, device.service_uuids, service_uuid=service_uuid)
     )
+    prefix = "★ " if matched else ""
     return f"{prefix}{name} ({device.address}) [{rssi}]"
+
+
+class SemgMonitorWindow:
+    """Dedicated pop-out window for 8-channel SEMG PRO telemetry and UUID config."""
+
+    def __init__(self, app: SawtCollectorApp) -> None:
+        self.app = app
+        self.win = tk.Toplevel(app.root)
+        self.win.title(f"Sawt 8-Ch SEMG PRO Monitor ({SEMG_CONTRACT_VERSION})")
+        self.win.minsize(560, 420)
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+
+        outer = ttk.Frame(self.win, padding=12)
+        outer.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(
+            outer,
+            text=(
+                "Placeholder 8-channel sEMG monitor (semg-pro-placeholder-v0). "
+                "Update UUIDs below when the real SEMG PRO GATT spec is available."
+            ),
+            wraplength=520,
+            foreground="#b45309",
+        ).pack(fill=tk.X, pady=(0, 8))
+
+        cfg_frame = ttk.LabelFrame(outer, text="SEMG PRO GATT Settings", padding=8)
+        cfg_frame.pack(fill=tk.X, pady=(0, 8))
+
+        r1 = ttk.Frame(cfg_frame)
+        r1.pack(fill=tk.X, pady=(0, 4))
+        ttk.Label(r1, text="Service UUID:", width=14).pack(side=tk.LEFT)
+        ttk.Entry(r1, textvariable=app.semg_service_uuid_var).pack(
+            side=tk.LEFT, fill=tk.X, expand=True
+        )
+
+        r2 = ttk.Frame(cfg_frame)
+        r2.pack(fill=tk.X)
+        ttk.Label(r2, text="Char UUID:", width=14).pack(side=tk.LEFT)
+        ttk.Entry(r2, textvariable=app.semg_char_uuid_var).pack(
+            side=tk.LEFT, fill=tk.X, expand=True
+        )
+
+        stats = ttk.Frame(outer)
+        stats.pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(stats, text="sEMG Packets:").pack(side=tk.LEFT)
+        ttk.Label(stats, textvariable=app.semg_packets_var, width=8).pack(
+            side=tk.LEFT, padx=(4, 12)
+        )
+        ttk.Label(stats, text="Malformed:").pack(side=tk.LEFT)
+        ttk.Label(stats, textvariable=app.semg_malformed_var, width=6).pack(
+            side=tk.LEFT, padx=(4, 12)
+        )
+        ttk.Label(stats, text="Last UTC:").pack(side=tk.LEFT)
+        ttk.Label(stats, textvariable=app.semg_last_utc_var).pack(
+            side=tk.LEFT, padx=(4, 0)
+        )
+
+        ch_frame = ttk.LabelFrame(outer, text="Live 8-Channel sEMG (CH1 - CH8)", padding=10)
+        ch_frame.pack(fill=tk.BOTH, expand=True)
+
+        self._bars: list[ttk.Progressbar] = []
+        for idx in range(SEMG_CHANNEL_COUNT):
+            row = ttk.Frame(ch_frame)
+            row.pack(fill=tk.X, pady=3)
+            ttk.Label(row, text=f"CH{idx + 1}:", width=5).pack(side=tk.LEFT)
+            bar = ttk.Progressbar(row, maximum=2000, mode="determinate")
+            bar.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(6, 10))
+            ttk.Label(row, textvariable=app.semg_channel_vars[idx], width=10).pack(
+                side=tk.RIGHT
+            )
+            self._bars.append(bar)
+
+    def update_bars(self, channels: tuple[int, ...]) -> None:
+        for idx, val in enumerate(channels[:SEMG_CHANNEL_COUNT]):
+            self._bars[idx]["value"] = min(2000, abs(val))
+
+    def focus(self) -> None:
+        self.win.deiconify()
+        self.win.lift()
+
+    def close(self) -> None:
+        self.app._semg_window = None
+        self.win.destroy()
 
 
 class SawtCollectorApp:
@@ -76,10 +169,13 @@ class SawtCollectorApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title(f"Sawt PC BLE Collector ({CONTRACT_VERSION})")
-        self.root.minsize(720, 560)
+        self.root.minsize(920, 620)
 
         self._ui_queue: queue.Queue[UiMessage] = queue.Queue()
         self._devices: list[DiscoveredDevice] = []
+        self._semg_devices: list[DiscoveredDevice] = []
+        self._semg_window: SemgMonitorWindow | None = None
+        self._inline_semg_bars: list[ttk.Progressbar] = []
         self._prompts: list[PromptSentence] = []
         self._last_session_dir: Path | None = None
         self._worker_thread: threading.Thread | None = None
@@ -89,19 +185,22 @@ class SawtCollectorApp:
         self._is_recording = False
         self._packets_count = 0
         self._malformed_count = 0
+        self._semg_packets_count = 0
+        self._semg_malformed_count = 0
 
         # Tk variables
         self.simulate_var = tk.BooleanVar(value=False)
         self.include_all_var = tk.BooleanVar(value=True)
         self.hide_unnamed_var = tk.BooleanVar(value=True)
         self.device_var = tk.StringVar(value="")
+        self.semg_device_var = tk.StringVar(value="")
+        self.semg_service_uuid_var = tk.StringVar(value=DEFAULT_SEMG_SERVICE_UUID)
+        self.semg_char_uuid_var = tk.StringVar(value=DEFAULT_SEMG_CHAR_UUID)
         self.output_dir_var = tk.StringVar(value=str(Path("sessions")))
         self.duration_var = tk.StringVar(value="")
         self.sample_name_var = tk.StringVar(value="")
-        self.organize_by_var = tk.StringVar(value="dataset")
         self.prompt_var = tk.StringVar(value="")
-        self.participant_var = tk.StringVar(value="P01")
-        self.wearing_var = tk.StringVar(value="W01")
+        self.person_id_var = tk.StringVar(value="1")
         self.auto_take_var = tk.BooleanVar(value=True)
         self.sentence_id_var = tk.StringVar(value="")
         self.sentence_text_var = tk.StringVar(value="")
@@ -120,6 +219,13 @@ class SawtCollectorApp:
         self.gyro_x_var = tk.StringVar(value="—")
         self.gyro_y_var = tk.StringVar(value="—")
         self.gyro_z_var = tk.StringVar(value="—")
+
+        self.semg_packets_var = tk.StringVar(value="0")
+        self.semg_malformed_var = tk.StringVar(value="0")
+        self.semg_last_utc_var = tk.StringVar(value="—")
+        self.semg_channel_vars = [
+            tk.StringVar(value="—") for _ in range(SEMG_CHANNEL_COUNT)
+        ]
 
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -141,19 +247,21 @@ class SawtCollectorApp:
         )
         notice.pack(fill=tk.X, pady=(0, 8))
 
-        # 1. Device & Scan frame
-        scan_frame = ttk.LabelFrame(outer, text="1. BLE Device", padding=10)
+        # 1. Device & Scan frame (Both IMU + SEMG PRO required)
+        scan_frame = ttk.LabelFrame(
+            outer, text="1. BLE Devices (IMU + 8-Ch SEMG PRO Required)", padding=10
+        )
         scan_frame.pack(fill=tk.X, pady=(0, 8))
 
         row1 = ttk.Frame(scan_frame)
         row1.pack(fill=tk.X, pady=(0, 6))
 
-        self.scan_btn = ttk.Button(row1, text="Scan", command=self.start_scan)
+        self.scan_btn = ttk.Button(row1, text="Scan Both", command=self.start_scan)
         self.scan_btn.pack(side=tk.LEFT)
 
         self.sim_check = ttk.Checkbutton(
             row1,
-            text="Simulate (XIAO-IMU)",
+            text="Simulate (IMU + sEMG)",
             variable=self.simulate_var,
         )
         self.sim_check.pack(side=tk.LEFT, padx=(12, 0))
@@ -172,15 +280,30 @@ class SawtCollectorApp:
         )
         self.hide_unnamed_check.pack(side=tk.LEFT, padx=(12, 0))
 
+        self.open_semg_btn = ttk.Button(
+            row1, text="Open sEMG Window", command=self.open_semg_window
+        )
+        self.open_semg_btn.pack(side=tk.RIGHT)
+
         row2 = ttk.Frame(scan_frame)
-        row2.pack(fill=tk.X)
-        ttk.Label(row2, text="Device:").pack(side=tk.LEFT)
+        row2.pack(fill=tk.X, pady=(0, 4))
+        ttk.Label(row2, text="IMU Device:", width=14).pack(side=tk.LEFT)
         self.device_combo = ttk.Combobox(
             row2,
             textvariable=self.device_var,
             state="normal",
         )
         self.device_combo.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 0))
+
+        row3 = ttk.Frame(scan_frame)
+        row3.pack(fill=tk.X)
+        ttk.Label(row3, text="SEMG PRO Device:", width=14).pack(side=tk.LEFT)
+        self.semg_device_combo = ttk.Combobox(
+            row3,
+            textvariable=self.semg_device_var,
+            state="normal",
+        )
+        self.semg_device_combo.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 0))
 
         # 2. Session & Recording frame
         rec_frame = ttk.LabelFrame(outer, text="2. Session Recording", padding=10)
@@ -202,16 +325,7 @@ class SawtCollectorApp:
         self.sample_name_entry = ttk.Entry(
             org_row, textvariable=self.sample_name_var
         )
-        self.sample_name_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 12))
-        ttk.Label(org_row, text="Organize By:").pack(side=tk.LEFT)
-        self.organize_combo = ttk.Combobox(
-            org_row,
-            textvariable=self.organize_by_var,
-            values=("dataset", "sentence", "flat"),
-            state="readonly",
-            width=10,
-        )
-        self.organize_combo.pack(side=tk.LEFT, padx=(6, 0))
+        self.sample_name_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 0))
 
         ctrl_row = ttk.Frame(rec_frame)
         ctrl_row.pack(fill=tk.X)
@@ -245,9 +359,10 @@ class SawtCollectorApp:
             state=tk.DISABLED,
         )
         self.discard_btn.pack(side=tk.RIGHT, padx=(0, 6))
-        ttk.Label(ctrl_row, textvariable=self.last_quality_var).pack(
-            side=tk.RIGHT, padx=(0, 8)
+        self.quality_label = ttk.Label(
+            ctrl_row, textvariable=self.last_quality_var, foreground="#555555"
         )
+        self.quality_label.pack(side=tk.RIGHT, padx=(0, 8))
 
         # 2b. Sentence / Signing Label frame (optional, no PII)
         label_frame = ttk.LabelFrame(
@@ -279,17 +394,17 @@ class SawtCollectorApp:
 
         lbl_row1 = ttk.Frame(label_frame)
         lbl_row1.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(lbl_row1, text="Participant (Anon):").pack(side=tk.LEFT)
-        self.participant_entry = ttk.Entry(
-            lbl_row1, textvariable=self.participant_var, width=8
+        ttk.Label(lbl_row1, text="Person #:").pack(side=tk.LEFT)
+        self.person_spin = ttk.Spinbox(
+            lbl_row1,
+            from_=1,
+            to=999,
+            textvariable=self.person_id_var,
+            width=4,
+            command=self._refresh_auto_take,
         )
-        self.participant_entry.pack(side=tk.LEFT, padx=(6, 10))
-
-        ttk.Label(lbl_row1, text="Wearing:").pack(side=tk.LEFT)
-        self.wearing_entry = ttk.Entry(
-            lbl_row1, textvariable=self.wearing_var, width=7
-        )
-        self.wearing_entry.pack(side=tk.LEFT, padx=(6, 10))
+        self.person_spin.pack(side=tk.LEFT, padx=(6, 10))
+        self.person_spin.bind("<FocusOut>", lambda _e: self._refresh_auto_take())
 
         ttk.Label(lbl_row1, text="Sentence ID:").pack(side=tk.LEFT)
         self.sentence_id_entry = ttk.Entry(
@@ -328,53 +443,115 @@ class SawtCollectorApp:
         )
         self.attach_label_btn.pack(side=tk.RIGHT)
 
-        # 3. Live IMU Telemetry frame
-        live_frame = ttk.LabelFrame(outer, text="3. Live IMU Readout", padding=10)
-        live_frame.pack(fill=tk.X, pady=(0, 8))
+        # 3. Side-by-side Live IMU & Live 8-Ch sEMG Telemetry
+        live_row = ttk.Frame(outer)
+        live_row.pack(fill=tk.X, pady=(0, 8))
+        live_row.columnconfigure(0, weight=1)
+        live_row.columnconfigure(1, weight=1)
+
+        live_frame = ttk.LabelFrame(live_row, text="3. Live IMU Readout", padding=10)
+        live_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
 
         stats_row = ttk.Frame(live_frame)
         stats_row.pack(fill=tk.X, pady=(0, 6))
         ttk.Label(stats_row, text="Status:").pack(side=tk.LEFT)
-        ttk.Label(stats_row, textvariable=self.status_var, width=22).pack(
-            side=tk.LEFT, padx=(4, 12)
+        ttk.Label(stats_row, textvariable=self.status_var, width=16).pack(
+            side=tk.LEFT, padx=(4, 8)
         )
         ttk.Label(stats_row, text="Packets:").pack(side=tk.LEFT)
-        ttk.Label(stats_row, textvariable=self.packets_var, width=8).pack(
-            side=tk.LEFT, padx=(4, 12)
+        ttk.Label(stats_row, textvariable=self.packets_var, width=6).pack(
+            side=tk.LEFT, padx=(4, 8)
         )
-        ttk.Label(stats_row, text="Malformed:").pack(side=tk.LEFT)
-        ttk.Label(stats_row, textvariable=self.malformed_var, width=6).pack(
-            side=tk.LEFT, padx=(4, 12)
+        ttk.Label(stats_row, text="Bad:").pack(side=tk.LEFT)
+        ttk.Label(stats_row, textvariable=self.malformed_var, width=4).pack(
+            side=tk.LEFT, padx=(4, 0)
         )
-        ttk.Label(stats_row, text="Last UTC:").pack(side=tk.LEFT)
-        ttk.Label(stats_row, textvariable=self.last_utc_var).pack(
+
+        utc_row = ttk.Frame(live_frame)
+        utc_row.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(utc_row, text="Last UTC:").pack(side=tk.LEFT)
+        ttk.Label(utc_row, textvariable=self.last_utc_var).pack(
             side=tk.LEFT, padx=(4, 0)
         )
 
         grid = ttk.Frame(live_frame)
         grid.pack(fill=tk.X)
-        for col in range(6):
+        for col in range(4):
             grid.columnconfigure(col, weight=1)
 
         ttk.Label(grid, text="Accel X:").grid(row=0, column=0, sticky=tk.W)
         ttk.Label(grid, textvariable=self.accel_x_var).grid(row=0, column=1, sticky=tk.W)
-        ttk.Label(grid, text="Accel Y:").grid(row=0, column=2, sticky=tk.W)
-        ttk.Label(grid, textvariable=self.accel_y_var).grid(row=0, column=3, sticky=tk.W)
-        ttk.Label(grid, text="Accel Z:").grid(row=0, column=4, sticky=tk.W)
-        ttk.Label(grid, textvariable=self.accel_z_var).grid(row=0, column=5, sticky=tk.W)
+        ttk.Label(grid, text="Gyro X:").grid(row=0, column=2, sticky=tk.W)
+        ttk.Label(grid, textvariable=self.gyro_x_var).grid(row=0, column=3, sticky=tk.W)
 
-        ttk.Label(grid, text="Gyro X:").grid(row=1, column=0, sticky=tk.W, pady=(4, 0))
-        ttk.Label(grid, textvariable=self.gyro_x_var).grid(
+        ttk.Label(grid, text="Accel Y:").grid(row=1, column=0, sticky=tk.W, pady=(4, 0))
+        ttk.Label(grid, textvariable=self.accel_y_var).grid(
             row=1, column=1, sticky=tk.W, pady=(4, 0)
         )
         ttk.Label(grid, text="Gyro Y:").grid(row=1, column=2, sticky=tk.W, pady=(4, 0))
         ttk.Label(grid, textvariable=self.gyro_y_var).grid(
             row=1, column=3, sticky=tk.W, pady=(4, 0)
         )
-        ttk.Label(grid, text="Gyro Z:").grid(row=1, column=4, sticky=tk.W, pady=(4, 0))
-        ttk.Label(grid, textvariable=self.gyro_z_var).grid(
-            row=1, column=5, sticky=tk.W, pady=(4, 0)
+
+        ttk.Label(grid, text="Accel Z:").grid(row=2, column=0, sticky=tk.W, pady=(4, 0))
+        ttk.Label(grid, textvariable=self.accel_z_var).grid(
+            row=2, column=1, sticky=tk.W, pady=(4, 0)
         )
+        ttk.Label(grid, text="Gyro Z:").grid(row=2, column=2, sticky=tk.W, pady=(4, 0))
+        ttk.Label(grid, textvariable=self.gyro_z_var).grid(
+            row=2, column=3, sticky=tk.W, pady=(4, 0)
+        )
+
+        semg_live_frame = ttk.LabelFrame(
+            live_row, text="3b. Live 8-Ch sEMG Readout (Placeholder)", padding=10
+        )
+        semg_live_frame.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+
+        semg_stats = ttk.Frame(semg_live_frame)
+        semg_stats.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(semg_stats, text="Packets:").pack(side=tk.LEFT)
+        ttk.Label(semg_stats, textvariable=self.semg_packets_var, width=6).pack(
+            side=tk.LEFT, padx=(4, 8)
+        )
+        ttk.Label(semg_stats, text="Bad:").pack(side=tk.LEFT)
+        ttk.Label(semg_stats, textvariable=self.semg_malformed_var, width=4).pack(
+            side=tk.LEFT, padx=(4, 8)
+        )
+        ttk.Label(semg_stats, text="Last UTC:").pack(side=tk.LEFT)
+        ttk.Label(semg_stats, textvariable=self.semg_last_utc_var).pack(
+            side=tk.LEFT, padx=(4, 0)
+        )
+
+        semg_grid = ttk.Frame(semg_live_frame)
+        semg_grid.pack(fill=tk.X)
+        semg_grid.columnconfigure(1, weight=1)
+        semg_grid.columnconfigure(4, weight=1)
+
+        self._inline_semg_bars = []
+        for idx in range(SEMG_CHANNEL_COUNT):
+            row_i = idx // 2
+            col_base = (idx % 2) * 3
+            ttk.Label(semg_grid, text=f"CH{idx + 1}:", width=4).grid(
+                row=row_i, column=col_base, sticky=tk.W, pady=2
+            )
+            bar = ttk.Progressbar(semg_grid, maximum=2000, mode="determinate")
+            bar.grid(
+                row=row_i,
+                column=col_base + 1,
+                sticky="ew",
+                padx=(4, 6),
+                pady=2,
+            )
+            ttk.Label(
+                semg_grid, textvariable=self.semg_channel_vars[idx], width=7
+            ).grid(
+                row=row_i,
+                column=col_base + 2,
+                sticky=tk.E,
+                padx=(0, 10 if idx % 2 == 0 else 0),
+                pady=2,
+            )
+            self._inline_semg_bars.append(bar)
 
         # 4. Activity Log
         log_frame = ttk.LabelFrame(outer, text="4. Activity Log", padding=8)
@@ -408,17 +585,16 @@ class SawtCollectorApp:
         self.all_check.configure(state=idle_state)
         self.hide_unnamed_check.configure(state=idle_state)
         self.device_combo.configure(state=idle_state)
+        self.semg_device_combo.configure(state=idle_state)
         self.output_entry.configure(state=idle_state)
         self.browse_btn.configure(state=idle_state)
         self.duration_entry.configure(state=idle_state)
         self.sample_name_entry.configure(state=idle_state)
-        self.organize_combo.configure(state="disabled" if busy else "readonly")
         self.load_prompts_btn.configure(state=idle_state)
         self.prompt_combo.configure(state="disabled" if busy else "readonly")
         self.prev_prompt_btn.configure(state=idle_state)
         self.next_prompt_btn.configure(state=idle_state)
-        self.participant_entry.configure(state=idle_state)
-        self.wearing_entry.configure(state=idle_state)
+        self.person_spin.configure(state=idle_state)
         self.sentence_id_entry.configure(state=idle_state)
         self.sentence_text_entry.configure(state=idle_state)
         self.gloss_entry.configure(state=idle_state)
@@ -435,24 +611,16 @@ class SawtCollectorApp:
         if not self.auto_take_var.get():
             return
         output_dir = Path(self.output_dir_var.get().strip() or "sessions")
-        organize_by = self._current_organize_by()
-        next_t = next_take_number(
-            output_dir,
-            sentence_id=self.sentence_id_var.get().strip() or None,
-            gloss=self.gloss_var.get().strip() or None,
-            participant_code=self.participant_var.get().strip() or None,
-            wearing_session=self.wearing_var.get().strip() or None,
-            organize_by=organize_by,
-        )
-        self.take_var.set(str(next_t))
-
-    def _current_organize_by(self) -> OrganizeBy:
-        val = self.organize_by_var.get()
-        if val == "dataset":
-            return "dataset"
-        if val == "sentence":
-            return "sentence"
-        return "flat"
+        try:
+            next_t = next_take_number(
+                output_dir,
+                sentence_id=self.sentence_id_var.get().strip() or None,
+                gloss=self.gloss_var.get().strip() or None,
+                participant_code=self.person_id_var.get().strip() or None,
+            )
+            self.take_var.set(str(next_t))
+        except ValueError:
+            pass
 
     def apply_prompt(self, prompt: PromptSentence) -> None:
         """Populate sentence fields from a PromptSentence and refresh Take #."""
@@ -499,6 +667,20 @@ class SawtCollectorApp:
         self.prompt_combo.current(nxt)
         self.apply_prompt(self._prompts[nxt])
 
+    def _set_quality_badge(self, status: QualityStatus | None) -> None:
+        if status == "pending":
+            self.last_quality_var.set("REVIEW: PENDING")
+            self.quality_label.configure(foreground="#b45309")
+        elif status == "valid":
+            self.last_quality_var.set("SAVED: VALID")
+            self.quality_label.configure(foreground="#15803d")
+        elif status == "discarded":
+            self.last_quality_var.set("DISCARDED")
+            self.quality_label.configure(foreground="#b91c1c")
+        else:
+            self.last_quality_var.set("—")
+            self.quality_label.configure(foreground="#555555")
+
     def _mark_last_quality(self, status: QualityStatus) -> None:
         if self._last_session_dir is None:
             return
@@ -510,8 +692,12 @@ class SawtCollectorApp:
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("Update Quality Failed", str(exc))
             return
-        self.last_quality_var.set(status.upper())
-        self._append_log(f"Marked {self._last_session_dir.name} as {status}.")
+        self._set_quality_badge(status)
+        if status == "valid":
+            self._refresh_auto_take()
+        self._append_log(
+            f"Updated {self._last_session_dir.name} -> quality_status={status} (metadata.json & index.csv)."
+        )
 
     def current_signing_label(self, *, resolve_auto_take: bool = False) -> SigningLabel | None:
         """Build a normalized SigningLabel from the GUI sentence fields."""
@@ -525,9 +711,7 @@ class SawtCollectorApp:
                 output_dir,
                 sentence_id=self.sentence_id_var.get().strip() or None,
                 gloss=self.gloss_var.get().strip() or None,
-                participant_code=self.participant_var.get().strip() or None,
-                wearing_session=self.wearing_var.get().strip() or None,
-                organize_by=self._current_organize_by(),
+                participant_code=self.person_id_var.get().strip() or None,
             )
             self.take_var.set(str(take_val))
 
@@ -535,8 +719,7 @@ class SawtCollectorApp:
             sentence_text=self.sentence_text_var.get(),
             sentence_id=self.sentence_id_var.get(),
             gloss=self.gloss_var.get(),
-            participant_code=self.participant_var.get(),
-            wearing_session=self.wearing_var.get(),
+            participant_code=self.person_id_var.get(),
             take=take_val,
         )
 
@@ -568,12 +751,30 @@ class SawtCollectorApp:
 
         self._append_log(f"Updated signing_label in {Path(chosen) / 'metadata.json'}")
 
+    def open_semg_window(self) -> SemgMonitorWindow:
+        """Open or focus the dedicated 8-channel SEMG PRO monitor window."""
+        if self._semg_window is None:
+            self._semg_window = SemgMonitorWindow(self)
+        else:
+            self._semg_window.focus()
+        return self._semg_window
+
     def _selected_device_query(self) -> str | None:
         raw = self.device_var.get().strip()
         if not raw:
             return None
         for dev in self._devices:
             if format_device_label(dev) == raw:
+                return dev.address
+        return raw
+
+    def _selected_semg_device_query(self) -> str | None:
+        raw = self.semg_device_var.get().strip()
+        if not raw:
+            return None
+        semg_uuid = self.semg_service_uuid_var.get().strip() or DEFAULT_SEMG_SERVICE_UUID
+        for dev in self._semg_devices:
+            if format_device_label(dev, service_uuid=semg_uuid, semg_mode=True) == raw:
                 return dev.address
         return raw
 
@@ -585,8 +786,11 @@ class SawtCollectorApp:
         simulate = self.simulate_var.get()
         include_all = self.include_all_var.get()
         hide_unnamed = self.hide_unnamed_var.get()
+        semg_uuid = self.semg_service_uuid_var.get().strip() or DEFAULT_SEMG_SERVICE_UUID
         self._append_log(
-            "Scanning (simulated)..." if simulate else "Scanning for BLE devices..."
+            "Scanning (simulated IMU + sEMG)..."
+            if simulate
+            else "Scanning for IMU & SEMG PRO BLE devices..."
         )
 
         def _worker() -> None:
@@ -600,7 +804,13 @@ class SawtCollectorApp:
                             address=SIMULATED_DEVICE_ADDRESS,
                             rssi=None,
                             service_uuids=(DEFAULT_SERVICE_UUID,),
-                        )
+                        ),
+                        DiscoveredDevice(
+                            name=SIMULATED_SEMG_DEVICE_NAME,
+                            address=SIMULATED_SEMG_DEVICE_ADDRESS,
+                            rssi=None,
+                            service_uuids=(semg_uuid,),
+                        ),
                     ]
                 else:
                     devices = loop.run_until_complete(
@@ -638,9 +848,15 @@ class SawtCollectorApp:
 
         output_dir = Path(self.output_dir_var.get().strip() or "sessions")
         device_query = self._selected_device_query()
+        semg_device_query = self._selected_semg_device_query()
         simulate = self.simulate_var.get()
+        semg_service_uuid = (
+            self.semg_service_uuid_var.get().strip() or DEFAULT_SEMG_SERVICE_UUID
+        )
+        semg_char_uuid = (
+            self.semg_char_uuid_var.get().strip() or DEFAULT_SEMG_CHAR_UUID
+        )
         sample_name = self.sample_name_var.get().strip() or None
-        organize_by = self._current_organize_by()
         try:
             signing_label = self.current_signing_label(resolve_auto_take=True)
         except ValueError:
@@ -651,13 +867,18 @@ class SawtCollectorApp:
 
         self._packets_count = 0
         self._malformed_count = 0
+        self._semg_packets_count = 0
+        self._semg_malformed_count = 0
         self.packets_var.set("0")
         self.malformed_var.set("0")
         self.last_utc_var.set("—")
+        self.semg_packets_var.set("0")
+        self.semg_malformed_var.set("0")
+        self.semg_last_utc_var.set("—")
         self._set_controls_state(busy=True, recording=True)
         self.status_var.set("Connecting...")
         self._append_log(
-            f"Starting {'simulated ' if simulate else ''}recording to {output_dir}..."
+            f"Starting dual IMU + sEMG {'simulated ' if simulate else ''}recording to {output_dir}..."
         )
 
         def _on_sample(sample: ImuSample, utc_ts: str, _mono_ns: int) -> None:
@@ -665,6 +886,12 @@ class SawtCollectorApp:
 
         def _on_malformed(reason: str) -> None:
             self._ui_queue.put(UiMessage("malformed", reason))
+
+        def _on_semg_sample(sample: SemgSample, utc_ts: str, _mono_ns: int) -> None:
+            self._ui_queue.put(UiMessage("semg_sample", (sample, utc_ts)))
+
+        def _on_semg_malformed(reason: str) -> None:
+            self._ui_queue.put(UiMessage("semg_malformed", reason))
 
         def _worker() -> None:
             loop = asyncio.new_event_loop()
@@ -679,33 +906,51 @@ class SawtCollectorApp:
                         name=device_query or SIMULATED_DEVICE_NAME,
                         service_uuid=DEFAULT_SERVICE_UUID,
                         char_uuid=DEFAULT_IMU_CHAR_UUID,
-                    ) as server:
-                        return await collect_from_client(
-                            server,
+                    ) as imu_server, SimulatedSemgProGattServer(
+                        name=semg_device_query or SIMULATED_SEMG_DEVICE_NAME,
+                        service_uuid=semg_service_uuid,
+                        char_uuid=semg_char_uuid,
+                    ) as semg_server:
+                        return await collect_dual_from_clients(
+                            imu_server,
+                            semg_server,
                             output_dir=output_dir,
-                            service_uuid=DEFAULT_SERVICE_UUID,
-                            char_uuid=DEFAULT_IMU_CHAR_UUID,
-                            device_name=server.name,
-                            device_address=server.address,
+                            imu_service_uuid=DEFAULT_SERVICE_UUID,
+                            imu_char_uuid=DEFAULT_IMU_CHAR_UUID,
+                            semg_service_uuid=semg_service_uuid,
+                            semg_char_uuid=semg_char_uuid,
+                            imu_device_name=imu_server.name,
+                            imu_device_address=imu_server.address,
+                            semg_device_name=semg_server.name,
+                            semg_device_address=semg_server.address,
                             duration_s=duration_s,
                             stop_event=stop_event,
                             simulated=True,
                             signing_label=signing_label,
                             sample_name=sample_name,
-                            organize_by=organize_by,
+                            quality_status="pending",
                             on_sample=_on_sample,
                             on_malformed=_on_malformed,
+                            on_semg_sample=_on_semg_sample,
+                            on_semg_malformed=_on_semg_malformed,
                         )
-                return await collect_session(
-                    device_query=device_query,
+                return await collect_dual_session(
+                    imu_device_query=device_query,
+                    semg_device_query=semg_device_query,
                     output_dir=output_dir,
                     duration_s=duration_s,
+                    imu_service_uuid=DEFAULT_SERVICE_UUID,
+                    imu_char_uuid=DEFAULT_IMU_CHAR_UUID,
+                    semg_service_uuid=semg_service_uuid,
+                    semg_char_uuid=semg_char_uuid,
                     stop_event=stop_event,
                     signing_label=signing_label,
                     sample_name=sample_name,
-                    organize_by=organize_by,
+                    quality_status="pending",
                     on_sample=_on_sample,
                     on_malformed=_on_malformed,
+                    on_semg_sample=_on_semg_sample,
+                    on_semg_malformed=_on_semg_malformed,
                 )
 
             try:
@@ -733,14 +978,36 @@ class SawtCollectorApp:
         """Apply a single UiMessage to widget state (separated for unit testing)."""
         if msg.kind == "scan_done":
             devices: list[DiscoveredDevice] = msg.payload
-            self._devices = devices
-            labels = [format_device_label(d) for d in devices]
-            self.device_combo["values"] = labels
-            if labels:
-                self.device_var.set(labels[0])
-                self._append_log(f"Found {len(labels)} device(s).")
+            semg_uuid = (
+                self.semg_service_uuid_var.get().strip() or DEFAULT_SEMG_SERVICE_UUID
+            )
+            self._devices = list(devices)
+            self._semg_devices = sorted(
+                devices,
+                key=lambda d: (
+                    not is_semg_device(
+                        d.name, d.service_uuids, service_uuid=semg_uuid
+                    ),
+                    d.name is None or not d.name.strip(),
+                    -(d.rssi if d.rssi is not None else -999),
+                    (d.name or "").lower(),
+                    d.address,
+                ),
+            )
+            imu_labels = [format_device_label(d) for d in self._devices]
+            semg_labels = [
+                format_device_label(d, service_uuid=semg_uuid, semg_mode=True)
+                for d in self._semg_devices
+            ]
+            self.device_combo["values"] = imu_labels
+            self.semg_device_combo["values"] = semg_labels
+            if imu_labels:
+                self.device_var.set(imu_labels[0])
+                self.semg_device_var.set(semg_labels[0])
+                self._append_log(f"Found {len(imu_labels)} device(s).")
             else:
                 self.device_var.set("")
+                self.semg_device_var.set("")
                 self._append_log("No matching BLE devices found.")
             self.status_var.set("Idle")
             self._set_controls_state(busy=False, recording=False)
@@ -762,17 +1029,36 @@ class SawtCollectorApp:
         elif msg.kind == "malformed":
             self._malformed_count += 1
             self.malformed_var.set(str(self._malformed_count))
-            self._append_log(f"WARNING: Dropped malformed packet: {msg.payload}")
+            self._append_log(f"WARNING: Dropped malformed IMU packet: {msg.payload}")
+
+        elif msg.kind == "semg_sample":
+            semg_sample, utc_ts = msg.payload
+            self._semg_packets_count += 1
+            if self._is_recording:
+                self.status_var.set("Recording (Dual)")
+            self.semg_packets_var.set(str(self._semg_packets_count))
+            self.semg_last_utc_var.set(utc_ts)
+            for idx, val in enumerate(semg_sample.channels[:SEMG_CHANNEL_COUNT]):
+                self.semg_channel_vars[idx].set(f"{val:+d}")
+                if idx < len(self._inline_semg_bars):
+                    self._inline_semg_bars[idx]["value"] = min(2000, abs(val))
+            if self._semg_window is not None:
+                self._semg_window.update_bars(semg_sample.channels)
+
+        elif msg.kind == "semg_malformed":
+            self._semg_malformed_count += 1
+            self.semg_malformed_var.set(str(self._semg_malformed_count))
+            self._append_log(f"WARNING: Dropped malformed sEMG packet: {msg.payload}")
 
         elif msg.kind == "record_done":
             summary: CollectionSummary = msg.payload
             self._last_session_dir = summary.session_dir
-            self.last_quality_var.set("VALID")
+            self._set_quality_badge("pending")
             self.status_var.set("Idle")
             self._set_controls_state(busy=False, recording=False)
             self._refresh_auto_take()
             self._append_log(
-                f"Saved {summary.packets_received} packet(s) to {summary.session_dir}"
+                f"Saved {summary.packets_received} IMU + {summary.semg_packets_received} sEMG packet(s) to {summary.session_dir} [PENDING REVIEW]"
             )
 
         elif msg.kind == "error":

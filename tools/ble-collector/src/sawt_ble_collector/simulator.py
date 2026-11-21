@@ -16,14 +16,20 @@ import math
 
 from sawt_ble_collector.protocol import (
     DEFAULT_IMU_CHAR_UUID,
+    DEFAULT_SEMG_CHAR_UUID,
+    DEFAULT_SEMG_SERVICE_UUID,
     DEFAULT_SERVICE_UUID,
     FIRMWARE_REVISION_CHAR_UUID,
     ImuSample,
+    SemgSample,
     encode_imu_packet,
+    encode_semg_packet,
 )
 
 SIMULATED_DEVICE_NAME = "XIAO-IMU"
 SIMULATED_DEVICE_ADDRESS = "00:00:00:00:00:00"
+SIMULATED_SEMG_DEVICE_NAME = "SEMG-PRO"
+SIMULATED_SEMG_DEVICE_ADDRESS = "00:00:00:00:00:01"
 
 NotifyCallback = Callable[[object, bytearray], None]
 
@@ -245,6 +251,68 @@ class SimulatedXiaoImuGattServer:
                 payload = bytearray(self.malformed_payload)
             else:
                 self._latest_value = synthesize_xiao_imu_packet(self._tick)
+                payload = bytearray(self._latest_value)
+
+            callback(char, payload)
+            await asyncio.sleep(self.interval_s)
+
+
+def synthesize_semg_pro_packet(tick: int) -> bytes:
+    """Generate a synthetic 16-byte 8-channel sEMG placeholder packet (<8h)."""
+    phase = tick * 0.35
+    channels = tuple(
+        int(
+            round(
+                (450 + 180 * math.sin(phase * 0.25 + ch * 0.8))
+                * math.sin(phase * (1.2 + 0.15 * ch) + ch)
+            )
+        )
+        for ch in range(8)
+    )
+    return encode_semg_packet(SemgSample(channels=channels))  # type: ignore[arg-type]
+
+
+class SimulatedSemgProGattServer(SimulatedXiaoImuGattServer):
+    """Async Bleak-compatible simulator for the 8-Channel SEMG PRO placeholder."""
+
+    def __init__(
+        self,
+        *,
+        name: str = SIMULATED_SEMG_DEVICE_NAME,
+        address: str = SIMULATED_SEMG_DEVICE_ADDRESS,
+        service_uuid: str = DEFAULT_SEMG_SERVICE_UUID,
+        char_uuid: str = DEFAULT_SEMG_CHAR_UUID,
+        interval_s: float = 0.02,
+        firmware_revision: str | None = None,
+        malformed_every_n: int | None = None,
+        malformed_payload: bytes = b"\x01\x02\x03",
+    ) -> None:
+        super().__init__(
+            name=name,
+            address=address,
+            service_uuid=service_uuid,
+            char_uuid=char_uuid,
+            interval_s=interval_s,
+            firmware_revision=firmware_revision,
+            malformed_every_n=malformed_every_n,
+            malformed_payload=malformed_payload,
+        )
+        self._latest_value = synthesize_semg_pro_packet(0)
+
+    async def _notify_loop(
+        self,
+        char: SimulatedGattCharacteristic,
+        callback: NotifyCallback,
+    ) -> None:
+        while self._connected:
+            self._tick += 1
+            if (
+                self.malformed_every_n is not None
+                and self._tick % self.malformed_every_n == 0
+            ):
+                payload = bytearray(self.malformed_payload)
+            else:
+                self._latest_value = synthesize_semg_pro_packet(self._tick)
                 payload = bytearray(self._latest_value)
 
             callback(char, payload)
