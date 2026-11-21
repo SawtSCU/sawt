@@ -21,7 +21,12 @@ from sawt_ble_collector.protocol import (
     PacketDecodeError,
     decode_imu_packet,
 )
-from sawt_ble_collector.storage import SessionWriter, utc_now_iso
+from sawt_ble_collector.storage import (
+    OrganizeBy,
+    SessionWriter,
+    SigningLabel,
+    utc_now_iso,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,13 +77,14 @@ def is_sawt_device(
     service_uuid: str = DEFAULT_SERVICE_UUID,
     name_prefixes: tuple[str, ...] = DEFAULT_DEVICE_NAME_PREFIXES,
 ) -> bool:
-    """Return True if a peripheral matches Sawt/XIAO-IMU naming or service UUID."""
+    """Return True if a peripheral matches Sawt/XIAO/IMU naming or service UUID."""
     target_service = service_uuid.lower()
     if any(u.lower() == target_service for u in service_uuids):
         return True
     if name:
         lowered = name.lower()
-        return any(lowered.startswith(prefix.lower()) for prefix in name_prefixes)
+        generic_tokens = tuple(p.lower() for p in name_prefixes) + ("xiao", "imu", "armband")
+        return any(token in lowered for token in generic_tokens)
     return False
 
 
@@ -87,12 +93,15 @@ async def scan_devices(
     timeout: float = 5.0,
     service_uuid: str = DEFAULT_SERVICE_UUID,
     include_all: bool = False,
+    hide_unnamed: bool = False,
 ) -> list[DiscoveredDevice]:
     """Scan for nearby BLE peripherals using Bleak.
 
-    By default returns devices whose advertised name starts with XIAO-IMU/Sawt
-    or whose advertisement includes service_uuid. Set include_all=True to return
-    every discovered BLE device.
+    By default returns devices matching Sawt/XIAO/IMU naming or service_uuid.
+    Set include_all=True to return all nearby BLE devices (optionally filtering
+    out unnamed devices that do not advertise service_uuid via hide_unnamed=True).
+    Results are sorted with Sawt/IMU matches first, then named devices by
+    strongest RSSI, then unnamed devices by strongest RSSI.
     """
     discovered = await BleakScanner.discover(timeout=timeout, return_adv=True)
     results: list[DiscoveredDevice] = []
@@ -100,9 +109,10 @@ async def scan_devices(
         name = device.name or getattr(adv, "local_name", None)
         uuids = tuple(getattr(adv, "service_uuids", None) or ())
         rssi = getattr(adv, "rssi", None)
-        if not include_all and not is_sawt_device(
-            name, uuids, service_uuid=service_uuid
-        ):
+        matched = is_sawt_device(name, uuids, service_uuid=service_uuid)
+        if not include_all and not matched:
+            continue
+        if hide_unnamed and not name and not matched:
             continue
         results.append(
             DiscoveredDevice(
@@ -113,7 +123,16 @@ async def scan_devices(
                 ble_device=device,
             )
         )
-    results.sort(key=lambda d: (d.name or "", d.address))
+
+    results.sort(
+        key=lambda d: (
+            not is_sawt_device(d.name, d.service_uuids, service_uuid=service_uuid),
+            d.name is None or not d.name.strip(),
+            -(d.rssi if d.rssi is not None else -999),
+            (d.name or "").lower(),
+            d.address,
+        )
+    )
     return results
 
 
@@ -155,6 +174,12 @@ async def resolve_device(
         for d in all_devices
         if d.address.lower() == query or (d.name is not None and d.name.lower() == query)
     ]
+    if not matches:
+        matches = [
+            d
+            for d in all_devices
+            if query in d.address.lower() or (d.name is not None and query in d.name.lower())
+        ]
     if not matches:
         raise RuntimeError(
             f"BLE device '{device_query}' not found during {timeout:.1f}s scan. "
@@ -222,6 +247,9 @@ async def collect_from_client(
     stop_event: asyncio.Event | None = None,
     disconnected_event: asyncio.Event | None = None,
     simulated: bool = False,
+    signing_label: SigningLabel | None = None,
+    sample_name: str | None = None,
+    organize_by: OrganizeBy = "flat",
     on_sample: Callable[[ImuSample, str, int], None] | None = None,
     on_malformed: Callable[[str], None] | None = None,
 ) -> CollectionSummary:
@@ -247,6 +275,9 @@ async def collect_from_client(
         device_address=device_address,
         firmware_version=firmware_version,
         simulated=simulated,
+        signing_label=signing_label,
+        sample_name=sample_name,
+        organize_by=organize_by,
     )
 
     def _on_notification(_sender: Any, data: bytearray) -> None:
@@ -335,6 +366,9 @@ async def collect_session(
     service_uuid: str = DEFAULT_SERVICE_UUID,
     char_uuid: str = DEFAULT_IMU_CHAR_UUID,
     stop_event: asyncio.Event | None = None,
+    signing_label: SigningLabel | None = None,
+    sample_name: str | None = None,
+    organize_by: OrganizeBy = "flat",
     on_sample: Callable[[ImuSample, str, int], None] | None = None,
     on_malformed: Callable[[str], None] | None = None,
 ) -> CollectionSummary:
@@ -362,6 +396,9 @@ async def collect_session(
             stop_event=stop_event,
             disconnected_event=disconnected_event,
             simulated=False,
+            signing_label=signing_label,
+            sample_name=sample_name,
+            organize_by=organize_by,
             on_sample=on_sample,
             on_malformed=on_malformed,
         )

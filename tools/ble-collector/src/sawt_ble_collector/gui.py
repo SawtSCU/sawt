@@ -21,6 +21,7 @@ from sawt_ble_collector.ble_client import (
     DiscoveredDevice,
     collect_from_client,
     collect_session,
+    is_sawt_device,
     scan_devices,
 )
 from sawt_ble_collector.protocol import (
@@ -29,10 +30,19 @@ from sawt_ble_collector.protocol import (
     DEFAULT_SERVICE_UUID,
     ImuSample,
 )
+from sawt_ble_collector.prompts import PromptSentence, load_prompt_list
 from sawt_ble_collector.simulator import (
     SIMULATED_DEVICE_ADDRESS,
     SIMULATED_DEVICE_NAME,
     SimulatedXiaoImuGattServer,
+)
+from sawt_ble_collector.storage import (
+    OrganizeBy,
+    QualityStatus,
+    SigningLabel,
+    next_take_number,
+    update_session_label,
+    update_session_quality,
 )
 
 
@@ -44,11 +54,20 @@ class UiMessage:
     payload: Any = None
 
 
-def format_device_label(device: DiscoveredDevice) -> str:
+def format_device_label(
+    device: DiscoveredDevice,
+    *,
+    service_uuid: str = DEFAULT_SERVICE_UUID,
+) -> str:
     """Format a DiscoveredDevice for display in the GUI device selector."""
-    name = device.name or "<unnamed>"
+    name = device.name.strip() if device.name and device.name.strip() else "Unnamed"
     rssi = f"{device.rssi} dBm" if device.rssi is not None else "N/A"
-    return f"{name} ({device.address}) [{rssi}]"
+    prefix = (
+        "★ "
+        if is_sawt_device(device.name, device.service_uuids, service_uuid=service_uuid)
+        else ""
+    )
+    return f"{prefix}{name} ({device.address}) [{rssi}]"
 
 
 class SawtCollectorApp:
@@ -61,6 +80,8 @@ class SawtCollectorApp:
 
         self._ui_queue: queue.Queue[UiMessage] = queue.Queue()
         self._devices: list[DiscoveredDevice] = []
+        self._prompts: list[PromptSentence] = []
+        self._last_session_dir: Path | None = None
         self._worker_thread: threading.Thread | None = None
         self._worker_loop: asyncio.AbstractEventLoop | None = None
         self._stop_event: asyncio.Event | None = None
@@ -71,10 +92,22 @@ class SawtCollectorApp:
 
         # Tk variables
         self.simulate_var = tk.BooleanVar(value=False)
-        self.include_all_var = tk.BooleanVar(value=False)
+        self.include_all_var = tk.BooleanVar(value=True)
+        self.hide_unnamed_var = tk.BooleanVar(value=True)
         self.device_var = tk.StringVar(value="")
         self.output_dir_var = tk.StringVar(value=str(Path("sessions")))
         self.duration_var = tk.StringVar(value="")
+        self.sample_name_var = tk.StringVar(value="")
+        self.organize_by_var = tk.StringVar(value="dataset")
+        self.prompt_var = tk.StringVar(value="")
+        self.participant_var = tk.StringVar(value="P01")
+        self.wearing_var = tk.StringVar(value="W01")
+        self.auto_take_var = tk.BooleanVar(value=True)
+        self.sentence_id_var = tk.StringVar(value="")
+        self.sentence_text_var = tk.StringVar(value="")
+        self.gloss_var = tk.StringVar(value="")
+        self.take_var = tk.StringVar(value="")
+        self.last_quality_var = tk.StringVar(value="—")
 
         self.status_var = tk.StringVar(value="Idle")
         self.packets_var = tk.StringVar(value="0")
@@ -132,6 +165,13 @@ class SawtCollectorApp:
         )
         self.all_check.pack(side=tk.LEFT, padx=(12, 0))
 
+        self.hide_unnamed_check = ttk.Checkbutton(
+            row1,
+            text="Hide unnamed",
+            variable=self.hide_unnamed_var,
+        )
+        self.hide_unnamed_check.pack(side=tk.LEFT, padx=(12, 0))
+
         row2 = ttk.Frame(scan_frame)
         row2.pack(fill=tk.X)
         ttk.Label(row2, text="Device:").pack(side=tk.LEFT)
@@ -156,6 +196,23 @@ class SawtCollectorApp:
         )
         self.browse_btn.pack(side=tk.LEFT)
 
+        org_row = ttk.Frame(rec_frame)
+        org_row.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(org_row, text="Sample Name (optional):").pack(side=tk.LEFT)
+        self.sample_name_entry = ttk.Entry(
+            org_row, textvariable=self.sample_name_var
+        )
+        self.sample_name_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 12))
+        ttk.Label(org_row, text="Organize By:").pack(side=tk.LEFT)
+        self.organize_combo = ttk.Combobox(
+            org_row,
+            textvariable=self.organize_by_var,
+            values=("dataset", "sentence", "flat"),
+            state="readonly",
+            width=10,
+        )
+        self.organize_combo.pack(side=tk.LEFT, padx=(6, 0))
+
         ctrl_row = ttk.Frame(rec_frame)
         ctrl_row.pack(fill=tk.X)
         ttk.Label(ctrl_row, text="Duration (s, optional):").pack(side=tk.LEFT)
@@ -173,6 +230,103 @@ class SawtCollectorApp:
             ctrl_row, text="Stop", command=self.stop_recording, state=tk.DISABLED
         )
         self.stop_btn.pack(side=tk.LEFT, padx=(8, 0))
+
+        self.keep_btn = ttk.Button(
+            ctrl_row,
+            text="Keep (Valid)",
+            command=lambda: self._mark_last_quality("valid"),
+            state=tk.DISABLED,
+        )
+        self.keep_btn.pack(side=tk.RIGHT)
+        self.discard_btn = ttk.Button(
+            ctrl_row,
+            text="Discard",
+            command=lambda: self._mark_last_quality("discarded"),
+            state=tk.DISABLED,
+        )
+        self.discard_btn.pack(side=tk.RIGHT, padx=(0, 6))
+        ttk.Label(ctrl_row, textvariable=self.last_quality_var).pack(
+            side=tk.RIGHT, padx=(0, 8)
+        )
+
+        # 2b. Sentence / Signing Label frame (optional, no PII)
+        label_frame = ttk.LabelFrame(
+            outer, text="2b. Dataset Prompts, Anonymous Signer & Sentence Label", padding=10
+        )
+        label_frame.pack(fill=tk.X, pady=(0, 8))
+
+        prompt_row = ttk.Frame(label_frame)
+        prompt_row.pack(fill=tk.X, pady=(0, 6))
+        self.load_prompts_btn = ttk.Button(
+            prompt_row, text="Load Prompts...", command=self._browse_prompts
+        )
+        self.load_prompts_btn.pack(side=tk.LEFT)
+        self.prompt_combo = ttk.Combobox(
+            prompt_row,
+            textvariable=self.prompt_var,
+            state="readonly",
+        )
+        self.prompt_combo.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 8))
+        self.prompt_combo.bind("<<ComboboxSelected>>", self._on_prompt_selected)
+        self.prev_prompt_btn = ttk.Button(
+            prompt_row, text="Prev", width=6, command=lambda: self._step_prompt(-1)
+        )
+        self.prev_prompt_btn.pack(side=tk.LEFT)
+        self.next_prompt_btn = ttk.Button(
+            prompt_row, text="Next Sentence", command=lambda: self._step_prompt(1)
+        )
+        self.next_prompt_btn.pack(side=tk.LEFT, padx=(6, 0))
+
+        lbl_row1 = ttk.Frame(label_frame)
+        lbl_row1.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(lbl_row1, text="Participant (Anon):").pack(side=tk.LEFT)
+        self.participant_entry = ttk.Entry(
+            lbl_row1, textvariable=self.participant_var, width=8
+        )
+        self.participant_entry.pack(side=tk.LEFT, padx=(6, 10))
+
+        ttk.Label(lbl_row1, text="Wearing:").pack(side=tk.LEFT)
+        self.wearing_entry = ttk.Entry(
+            lbl_row1, textvariable=self.wearing_var, width=7
+        )
+        self.wearing_entry.pack(side=tk.LEFT, padx=(6, 10))
+
+        ttk.Label(lbl_row1, text="Sentence ID:").pack(side=tk.LEFT)
+        self.sentence_id_entry = ttk.Entry(
+            lbl_row1, textvariable=self.sentence_id_var, width=12
+        )
+        self.sentence_id_entry.pack(side=tk.LEFT, padx=(6, 10))
+
+        ttk.Label(lbl_row1, text="Gloss:").pack(side=tk.LEFT)
+        self.gloss_entry = ttk.Entry(
+            lbl_row1, textvariable=self.gloss_var, width=16
+        )
+        self.gloss_entry.pack(side=tk.LEFT, padx=(6, 10))
+
+        ttk.Label(lbl_row1, text="Take #:").pack(side=tk.LEFT)
+        self.take_entry = ttk.Entry(
+            lbl_row1, textvariable=self.take_var, width=5
+        )
+        self.take_entry.pack(side=tk.LEFT, padx=(6, 6))
+
+        self.auto_take_check = ttk.Checkbutton(
+            lbl_row1, text="Auto", variable=self.auto_take_var
+        )
+        self.auto_take_check.pack(side=tk.LEFT)
+
+        lbl_row2 = ttk.Frame(label_frame)
+        lbl_row2.pack(fill=tk.X)
+        ttk.Label(lbl_row2, text="Sentence Text:").pack(side=tk.LEFT)
+        self.sentence_text_entry = ttk.Entry(
+            lbl_row2, textvariable=self.sentence_text_var
+        )
+        self.sentence_text_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(6, 8))
+        self.attach_label_btn = ttk.Button(
+            lbl_row2,
+            text="Attach to Existing Session...",
+            command=self._attach_label_to_existing,
+        )
+        self.attach_label_btn.pack(side=tk.RIGHT)
 
         # 3. Live IMU Telemetry frame
         live_frame = ttk.LabelFrame(outer, text="3. Live IMU Readout", padding=10)
@@ -252,12 +406,167 @@ class SawtCollectorApp:
         self.scan_btn.configure(state=idle_state)
         self.sim_check.configure(state=idle_state)
         self.all_check.configure(state=idle_state)
+        self.hide_unnamed_check.configure(state=idle_state)
         self.device_combo.configure(state=idle_state)
         self.output_entry.configure(state=idle_state)
         self.browse_btn.configure(state=idle_state)
         self.duration_entry.configure(state=idle_state)
+        self.sample_name_entry.configure(state=idle_state)
+        self.organize_combo.configure(state="disabled" if busy else "readonly")
+        self.load_prompts_btn.configure(state=idle_state)
+        self.prompt_combo.configure(state="disabled" if busy else "readonly")
+        self.prev_prompt_btn.configure(state=idle_state)
+        self.next_prompt_btn.configure(state=idle_state)
+        self.participant_entry.configure(state=idle_state)
+        self.wearing_entry.configure(state=idle_state)
+        self.sentence_id_entry.configure(state=idle_state)
+        self.sentence_text_entry.configure(state=idle_state)
+        self.gloss_entry.configure(state=idle_state)
+        self.take_entry.configure(state=idle_state)
+        self.auto_take_check.configure(state=idle_state)
+        self.attach_label_btn.configure(state=idle_state)
         self.start_btn.configure(state=idle_state)
         self.stop_btn.configure(state=tk.NORMAL if recording else tk.DISABLED)
+        has_last = (not busy) and (self._last_session_dir is not None)
+        self.keep_btn.configure(state=tk.NORMAL if has_last else tk.DISABLED)
+        self.discard_btn.configure(state=tk.NORMAL if has_last else tk.DISABLED)
+
+    def _refresh_auto_take(self) -> None:
+        if not self.auto_take_var.get():
+            return
+        output_dir = Path(self.output_dir_var.get().strip() or "sessions")
+        organize_by = self._current_organize_by()
+        next_t = next_take_number(
+            output_dir,
+            sentence_id=self.sentence_id_var.get().strip() or None,
+            gloss=self.gloss_var.get().strip() or None,
+            participant_code=self.participant_var.get().strip() or None,
+            wearing_session=self.wearing_var.get().strip() or None,
+            organize_by=organize_by,
+        )
+        self.take_var.set(str(next_t))
+
+    def _current_organize_by(self) -> OrganizeBy:
+        val = self.organize_by_var.get()
+        if val == "dataset":
+            return "dataset"
+        if val == "sentence":
+            return "sentence"
+        return "flat"
+
+    def apply_prompt(self, prompt: PromptSentence) -> None:
+        """Populate sentence fields from a PromptSentence and refresh Take #."""
+        self.sentence_id_var.set(prompt.sentence_id)
+        self.gloss_var.set(prompt.gloss or "")
+        self.sentence_text_var.set(prompt.sentence_text)
+        self._refresh_auto_take()
+
+    def _browse_prompts(self) -> None:
+        chosen = filedialog.askopenfilename(
+            title="Select Sentence Prompt List (.json or .csv)",
+            filetypes=[("Prompt files", "*.json *.csv"), ("All files", "*.*")],
+        )
+        if not chosen:
+            return
+        try:
+            prompts = load_prompt_list(Path(chosen))
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Load Prompts Failed", str(exc))
+            return
+        if not prompts:
+            messagebox.showwarning("Empty Prompts", "No sentences found in the selected file.")
+            return
+        self._prompts = prompts
+        labels = [p.display_label() for p in prompts]
+        self.prompt_combo["values"] = labels
+        self.prompt_var.set(labels[0])
+        self.apply_prompt(prompts[0])
+        self._append_log(f"Loaded {len(prompts)} prompt sentence(s) from {Path(chosen).name}.")
+
+    def _on_prompt_selected(self, _event=None) -> None:
+        idx = self.prompt_combo.current()
+        if 0 <= idx < len(self._prompts):
+            self.apply_prompt(self._prompts[idx])
+
+    def _step_prompt(self, delta: int) -> None:
+        if not self._prompts:
+            return
+        cur = self.prompt_combo.current()
+        if cur < 0:
+            nxt = 0
+        else:
+            nxt = (cur + delta) % len(self._prompts)
+        self.prompt_combo.current(nxt)
+        self.apply_prompt(self._prompts[nxt])
+
+    def _mark_last_quality(self, status: QualityStatus) -> None:
+        if self._last_session_dir is None:
+            return
+        output_dir = Path(self.output_dir_var.get().strip() or "sessions")
+        try:
+            update_session_quality(
+                self._last_session_dir, status, output_root=output_dir
+            )
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Update Quality Failed", str(exc))
+            return
+        self.last_quality_var.set(status.upper())
+        self._append_log(f"Marked {self._last_session_dir.name} as {status}.")
+
+    def current_signing_label(self, *, resolve_auto_take: bool = False) -> SigningLabel | None:
+        """Build a normalized SigningLabel from the GUI sentence fields."""
+        raw_take = self.take_var.get().strip()
+        take_val: int | None = None
+        if raw_take:
+            take_val = int(raw_take)
+        elif resolve_auto_take and self.auto_take_var.get():
+            output_dir = Path(self.output_dir_var.get().strip() or "sessions")
+            take_val = next_take_number(
+                output_dir,
+                sentence_id=self.sentence_id_var.get().strip() or None,
+                gloss=self.gloss_var.get().strip() or None,
+                participant_code=self.participant_var.get().strip() or None,
+                wearing_session=self.wearing_var.get().strip() or None,
+                organize_by=self._current_organize_by(),
+            )
+            self.take_var.set(str(take_val))
+
+        return SigningLabel.from_inputs(
+            sentence_text=self.sentence_text_var.get(),
+            sentence_id=self.sentence_id_var.get(),
+            gloss=self.gloss_var.get(),
+            participant_code=self.participant_var.get(),
+            wearing_session=self.wearing_var.get(),
+            take=take_val,
+        )
+
+    def _attach_label_to_existing(self) -> None:
+        try:
+            label = self.current_signing_label()
+        except ValueError as exc:
+            messagebox.showerror("Invalid Take", str(exc))
+            return
+        if label is None:
+            messagebox.showwarning(
+                "Empty Label",
+                "Enter at least one of Sentence ID, Sentence Text, or Gloss first.",
+            )
+            return
+
+        chosen = filedialog.askdirectory(
+            title="Select Existing Session Folder (session_*)",
+            initialdir=self.output_dir_var.get() or ".",
+        )
+        if not chosen:
+            return
+
+        try:
+            update_session_label(Path(chosen), label)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Attach Label Failed", str(exc))
+            return
+
+        self._append_log(f"Updated signing_label in {Path(chosen) / 'metadata.json'}")
 
     def _selected_device_query(self) -> str | None:
         raw = self.device_var.get().strip()
@@ -275,6 +584,7 @@ class SawtCollectorApp:
         self.status_var.set("Scanning...")
         simulate = self.simulate_var.get()
         include_all = self.include_all_var.get()
+        hide_unnamed = self.hide_unnamed_var.get()
         self._append_log(
             "Scanning (simulated)..." if simulate else "Scanning for BLE devices..."
         )
@@ -294,7 +604,11 @@ class SawtCollectorApp:
                     ]
                 else:
                     devices = loop.run_until_complete(
-                        scan_devices(timeout=5.0, include_all=include_all)
+                        scan_devices(
+                            timeout=5.0,
+                            include_all=include_all,
+                            hide_unnamed=hide_unnamed,
+                        )
                     )
                 self._ui_queue.put(UiMessage("scan_done", devices))
             except Exception as exc:  # noqa: BLE001
@@ -325,6 +639,15 @@ class SawtCollectorApp:
         output_dir = Path(self.output_dir_var.get().strip() or "sessions")
         device_query = self._selected_device_query()
         simulate = self.simulate_var.get()
+        sample_name = self.sample_name_var.get().strip() or None
+        organize_by = self._current_organize_by()
+        try:
+            signing_label = self.current_signing_label(resolve_auto_take=True)
+        except ValueError:
+            messagebox.showerror(
+                "Invalid Take", "Take # must be a positive integer."
+            )
+            return
 
         self._packets_count = 0
         self._malformed_count = 0
@@ -367,6 +690,9 @@ class SawtCollectorApp:
                             duration_s=duration_s,
                             stop_event=stop_event,
                             simulated=True,
+                            signing_label=signing_label,
+                            sample_name=sample_name,
+                            organize_by=organize_by,
                             on_sample=_on_sample,
                             on_malformed=_on_malformed,
                         )
@@ -375,6 +701,9 @@ class SawtCollectorApp:
                     output_dir=output_dir,
                     duration_s=duration_s,
                     stop_event=stop_event,
+                    signing_label=signing_label,
+                    sample_name=sample_name,
+                    organize_by=organize_by,
                     on_sample=_on_sample,
                     on_malformed=_on_malformed,
                 )
@@ -437,8 +766,11 @@ class SawtCollectorApp:
 
         elif msg.kind == "record_done":
             summary: CollectionSummary = msg.payload
+            self._last_session_dir = summary.session_dir
+            self.last_quality_var.set("VALID")
             self.status_var.set("Idle")
             self._set_controls_state(busy=False, recording=False)
+            self._refresh_auto_take()
             self._append_log(
                 f"Saved {summary.packets_received} packet(s) to {summary.session_dir}"
             )

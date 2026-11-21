@@ -24,6 +24,12 @@ from sawt_ble_collector.simulator import (
     SIMULATED_DEVICE_NAME,
     SimulatedXiaoImuGattServer,
 )
+from sawt_ble_collector.storage import (
+    SigningLabel,
+    next_take_number,
+    update_session_label,
+    update_session_quality,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -64,6 +70,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         dest="include_all",
         help="List all nearby BLE devices, not just Sawt/XIAO-IMU matches.",
+    )
+    scan_parser.add_argument(
+        "--hide-unnamed",
+        action="store_true",
+        help="With --all, hide unnamed BLE devices that do not advertise the target service.",
     )
     scan_parser.add_argument(
         "--simulate",
@@ -119,6 +130,116 @@ def build_parser() -> argparse.ArgumentParser:
         default=0.1,
         help="Notification interval in seconds for --simulate (default: 0.1).",
     )
+    collect_parser.add_argument(
+        "--sentence",
+        default=None,
+        help="Optional sentence text signed during this recording (e.g. 'السلام عليكم').",
+    )
+    collect_parser.add_argument(
+        "--sentence-id",
+        default=None,
+        help="Optional sentence identifier (e.g. 'esl-001').",
+    )
+    collect_parser.add_argument(
+        "--gloss",
+        default=None,
+        help="Optional sign gloss or label for this recording.",
+    )
+    collect_parser.add_argument(
+        "--participant",
+        default=None,
+        help="Anonymous participant code (e.g. P01 — never a real name).",
+    )
+    collect_parser.add_argument(
+        "--wearing-session",
+        default=None,
+        help="Armband wearing session ID (e.g. W01, W02) for repeated placements.",
+    )
+    collect_parser.add_argument(
+        "--take",
+        type=int,
+        default=None,
+        help="Optional positive take/repetition number (e.g. 1 -> take-01).",
+    )
+    collect_parser.add_argument(
+        "--auto-take",
+        action="store_true",
+        help="Automatically assign the next Take # for (sentence, participant, wearing_session).",
+    )
+    collect_parser.add_argument(
+        "--sample-name",
+        default=None,
+        help=(
+            "Custom name for the recorded sample folder and CSV (<sample-name>_imu.csv). "
+            "If omitted, uses the structured naming convention when labeled."
+        ),
+    )
+    collect_parser.add_argument(
+        "--organize-by",
+        choices=("flat", "sentence", "dataset"),
+        default="flat",
+        help=(
+            "Folder organization: 'flat' (default), 'sentence' (<out>/<sentence_id>/...), "
+            "or 'dataset' (<out>/<sentence_id>/<P01_W01>/take-NN_.../)."
+        ),
+    )
+
+    label_parser = subparsers.add_parser(
+        "label",
+        help="Attach or update the signed sentence label on an existing session directory.",
+    )
+    label_parser.add_argument(
+        "session_dir",
+        type=Path,
+        help="Path to an existing session_* directory containing metadata.json.",
+    )
+    label_parser.add_argument(
+        "--sentence",
+        default=None,
+        help="Sentence text signed in this session.",
+    )
+    label_parser.add_argument(
+        "--sentence-id",
+        default=None,
+        help="Sentence identifier (e.g. 'esl-001').",
+    )
+    label_parser.add_argument(
+        "--gloss",
+        default=None,
+        help="Optional sign gloss or label.",
+    )
+    label_parser.add_argument(
+        "--participant",
+        default=None,
+        help="Anonymous participant code (e.g. P01).",
+    )
+    label_parser.add_argument(
+        "--wearing-session",
+        default=None,
+        help="Wearing session ID (e.g. W01).",
+    )
+    label_parser.add_argument(
+        "--take",
+        type=int,
+        default=None,
+        help="Optional positive take/repetition number.",
+    )
+
+    quality_parser = subparsers.add_parser(
+        "quality",
+        help="Mark an existing session as 'valid' or 'discarded' in metadata.json and index.csv.",
+    )
+    quality_parser.add_argument(
+        "session_dir",
+        type=Path,
+        help="Path to an existing session directory containing metadata.json.",
+    )
+    quality_parser.add_argument(
+        "--status",
+        choices=("valid", "discarded"),
+        required=True,
+        help="Quality status to record.",
+    )
 
     subparsers.add_parser(
         "gui",
@@ -154,6 +275,7 @@ async def _run_scan(args: argparse.Namespace) -> int:
         timeout=args.timeout,
         service_uuid=args.service_uuid,
         include_all=args.include_all,
+        hide_unnamed=args.hide_unnamed,
     )
     if not devices:
         print("No matching BLE devices found.")
@@ -172,6 +294,26 @@ async def _run_scan(args: argparse.Namespace) -> int:
 async def _run_collect(args: argparse.Namespace) -> int:
     stop_event = asyncio.Event()
     _install_sigint_handler(stop_event)
+
+    take_num = args.take
+    if take_num is None and args.auto_take:
+        take_num = next_take_number(
+            args.output_dir,
+            sentence_id=args.sentence_id,
+            gloss=args.gloss,
+            participant_code=args.participant,
+            wearing_session=args.wearing_session,
+            organize_by=args.organize_by,
+        )
+
+    signing_label = SigningLabel.from_inputs(
+        sentence_text=args.sentence,
+        sentence_id=args.sentence_id,
+        gloss=args.gloss,
+        participant_code=args.participant,
+        wearing_session=args.wearing_session,
+        take=take_num,
+    )
 
     summary: CollectionSummary
     if args.simulate:
@@ -192,6 +334,9 @@ async def _run_collect(args: argparse.Namespace) -> int:
                 duration_s=args.duration,
                 stop_event=stop_event,
                 simulated=True,
+                signing_label=signing_label,
+                sample_name=args.sample_name,
+                organize_by=args.organize_by,
             )
     else:
         summary = await collect_session(
@@ -202,6 +347,9 @@ async def _run_collect(args: argparse.Namespace) -> int:
             service_uuid=args.service_uuid,
             char_uuid=args.char_uuid,
             stop_event=stop_event,
+            signing_label=signing_label,
+            sample_name=args.sample_name,
+            organize_by=args.organize_by,
         )
 
     print(f"Session saved to: {summary.session_dir}")
@@ -227,6 +375,29 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(_run_scan(args))
         if args.command == "collect":
             return asyncio.run(_run_collect(args))
+        if args.command == "label":
+            label = SigningLabel.from_inputs(
+                sentence_text=args.sentence,
+                sentence_id=args.sentence_id,
+                gloss=args.gloss,
+                participant_code=args.participant,
+                wearing_session=args.wearing_session,
+                take=args.take,
+            )
+            if label is None:
+                parser.error(
+                    "Provide at least one of --sentence, --sentence-id, --gloss, --participant, --wearing-session, or --take."
+                )
+            updated = update_session_label(args.session_dir, label)
+            print(f"Updated signing_label in {args.session_dir / 'metadata.json'}:")
+            print(f"  {updated['signing_label']}")
+            return 0
+        if args.command == "quality":
+            updated = update_session_quality(args.session_dir, args.status)
+            print(
+                f"Updated quality_status={updated['quality_status']} in {args.session_dir / 'metadata.json'}"
+            )
+            return 0
         if args.command == "gui":
             from sawt_ble_collector.gui import main as gui_main
 

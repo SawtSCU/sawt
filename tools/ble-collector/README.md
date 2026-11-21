@@ -67,8 +67,18 @@ Auto-select when a single `XIAO-IMU` / `Sawt` device is advertising, or select e
 # Collect until Ctrl+C (cleanly stops notify, disconnects, flushes CSV, writes metadata.json)
 sawt-ble-collector collect --device XIAO-IMU --output-dir ./sessions
 
-# Collect for a fixed duration (seconds) by BLE address
-sawt-ble-collector collect --device AA:BB:CC:DD:EE:FF --output-dir ./sessions --duration 30
+# Dataset mode: organizes into ./sessions/<sentence_id>/<P01_W01>/take-01_<UTC>_<id>/
+# with auto-incremented Take # and updates ./sessions/index.csv
+sawt-ble-collector collect --device XIAO-IMU --output-dir ./sessions --duration 10 --sentence-id esl-001 --sentence "السلام عليكم" --gloss SALAM_ALAYKUM --participant P01 --wearing-session W01 --auto-take --organize-by dataset
+
+# Mark a take as discarded (without deleting files) or valid in metadata.json & index.csv
+sawt-ble-collector quality ./sessions/esl-001/P01_W01/take-01_... --status discarded
+
+# Or specify an explicit sample name (saves to ./sessions/salam_take1/salam_take1_imu.csv)
+sawt-ble-collector collect --device XIAO-IMU --output-dir ./sessions --duration 10 --sample-name salam_take1
+
+# Attach or update a sentence label on an already-recorded session folder
+sawt-ble-collector label ./sessions/session_20261121T103053Z_f32bf306 --sentence-id esl-001 --sentence "السلام عليكم" --take 1
 ```
 
 You can also invoke via `python -m sawt_ble_collector ...`.
@@ -96,11 +106,17 @@ Simulated sessions set `"simulated": true` in `metadata.json` so they are never 
 
 ---
 
-## Output Files
+## Output Files & Naming Convention
 
-Each run creates a unique directory `<output-dir>/session_<YYYYMMDDTHHMMSSZ>_<8-hex>/` containing:
+By default (`--organize-by flat` with no custom name or label), each run creates `<output-dir>/session_<YYYYMMDDTHHMMSSZ>_<8-hex>/imu_packets.csv` + `metadata.json`.
 
-### `imu_packets.csv`
+For structured dataset collection, you can control naming and folder organization:
+- **Dataset mode (`--organize-by dataset`, GUI default):** Organizes recordings into `<output-dir>/<sentence_id>/<P01_W01>/take-<NN>_<UTC>_<8-hex>/<sentence_id>_<P01_W01>_take-<NN>_imu.csv`, auto-incrementing `Take #` (`--auto-take`) and maintaining `<output-dir>/index.csv` with `quality_status` (`valid` or `discarded`).
+- **Sentence Prompt Lists (`sentences.example.json`):** Load a `.json` or `.csv` prompt list in the GUI (`Load Prompts...`) to step through target sentences with **Next Sentence**.
+- **Custom sample name (`--sample-name <name>`):** Creates `<sanitized_name>/<sanitized_name>_imu.csv` (automatically appending `_02`, `_03`, ... if the folder already exists so recordings are never overwritten).
+- **Sentence folder mode (`--organize-by sentence`):** Groups recordings into `<output-dir>/<sentence_id>/...` (or `<output-dir>/unlabeled/...` when no sentence ID/gloss is set).
+
+### `imu_packets.csv` (or `<sample_name>_imu.csv`)
 
 Columns:
 - `host_receive_utc`: ISO-8601 UTC timestamp recorded on the PC when the BLE notification arrived.

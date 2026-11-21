@@ -8,7 +8,12 @@ import tkinter as tk
 
 import pytest
 
-from sawt_ble_collector.ble_client import DiscoveredDevice, collect_from_client
+from sawt_ble_collector.ble_client import (
+    DiscoveredDevice,
+    collect_from_client,
+    is_sawt_device,
+    scan_devices,
+)
 from sawt_ble_collector.gui import SawtCollectorApp, UiMessage, format_device_label
 from sawt_ble_collector.protocol import (
     DEFAULT_IMU_CHAR_UUID,
@@ -25,7 +30,15 @@ def test_format_device_label() -> None:
         rssi=-52,
         service_uuids=(DEFAULT_SERVICE_UUID,),
     )
-    assert format_device_label(dev) == "XIAO-IMU (AA:BB:CC:DD:EE:FF) [-52 dBm]"
+    assert format_device_label(dev) == "★ XIAO-IMU (AA:BB:CC:DD:EE:FF) [-52 dBm]"
+
+    other = DiscoveredDevice(
+        name="MySensor",
+        address="11:22:33:44:55:66",
+        rssi=-60,
+        service_uuids=(),
+    )
+    assert format_device_label(other) == "MySensor (11:22:33:44:55:66) [-60 dBm]"
 
     unnamed = DiscoveredDevice(
         name=None,
@@ -33,7 +46,54 @@ def test_format_device_label() -> None:
         rssi=None,
         service_uuids=(),
     )
-    assert format_device_label(unnamed) == "<unnamed> (00:00:00:00:00:00) [N/A]"
+    assert format_device_label(unnamed) == "Unnamed (00:00:00:00:00:00) [N/A]"
+
+
+def test_generic_device_discovery_sorting_and_filtering(monkeypatch) -> None:
+    class _FakeDev:
+        def __init__(self, name, address):
+            self.name = name
+            self.address = address
+
+    class _FakeAdv:
+        def __init__(self, local_name, rssi, service_uuids):
+            self.local_name = local_name
+            self.rssi = rssi
+            self.service_uuids = service_uuids
+
+    fake_results = {
+        "1": (_FakeDev(None, "00:00:00:00:00:01"), _FakeAdv(None, -40, [])),
+        "2": (_FakeDev("OtherWatch", "00:00:00:00:00:02"), _FakeAdv(None, -55, [])),
+        "3": (_FakeDev("Custom-IMU-Node", "00:00:00:00:00:03"), _FakeAdv(None, -70, [])),
+        "4": (_FakeDev("CloserPhone", "00:00:00:00:00:04"), _FakeAdv(None, -45, [])),
+    }
+
+    async def _fake_discover(timeout=5.0, return_adv=True):
+        _ = (timeout, return_adv)
+        return fake_results
+
+    monkeypatch.setattr(
+        "sawt_ble_collector.ble_client.BleakScanner.discover",
+        _fake_discover,
+    )
+
+    assert is_sawt_device("Custom-IMU-Node", ())
+    assert not is_sawt_device("OtherWatch", ())
+
+    all_sorted = asyncio.run(scan_devices(include_all=True, hide_unnamed=False))
+    assert [d.address for d in all_sorted] == [
+        "00:00:00:00:00:03",  # Sawt/IMU match first
+        "00:00:00:00:00:04",  # Named, stronger RSSI (-45)
+        "00:00:00:00:00:02",  # Named, weaker RSSI (-55)
+        "00:00:00:00:00:01",  # Unnamed last
+    ]
+
+    named_only = asyncio.run(scan_devices(include_all=True, hide_unnamed=True))
+    assert [d.address for d in named_only] == [
+        "00:00:00:00:00:03",
+        "00:00:00:00:00:04",
+        "00:00:00:00:00:02",
+    ]
 
 
 def test_collect_from_client_invokes_live_callbacks(tmp_path: Path) -> None:
@@ -93,5 +153,16 @@ def test_gui_app_state_transitions() -> None:
 
         app.handle_ui_message(UiMessage("malformed", "Expected 12-byte IMU payload"))
         assert app.malformed_var.get() == "1"
+
+        app.sentence_id_var.set("esl-003")
+        app.sentence_text_var.set("شكراً")
+        app.gloss_var.set("THANKS")
+        app.take_var.set("2")
+        label = app.current_signing_label()
+        assert label is not None
+        assert label.sentence_id == "esl-003"
+        assert label.sentence_text == "شكراً"
+        assert label.gloss == "THANKS"
+        assert label.take == 2
     finally:
         root.destroy()
