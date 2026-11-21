@@ -1,0 +1,79 @@
+"""Focused tests for pure-Python XIAO-IMU packet decoding and unit conversions."""
+
+from __future__ import annotations
+
+import struct
+
+import pytest
+
+from sawt_ble_collector.protocol import (
+    IMU_PACKET_SIZE_BYTES,
+    ImuSample,
+    PacketDecodeError,
+    decode_imu_packet,
+    encode_imu_packet,
+)
+
+
+def test_decode_zero_payload() -> None:
+    sample = decode_imu_packet(b"\x00" * IMU_PACKET_SIZE_BYTES)
+    assert sample == ImuSample(0, 0, 0, 0, 0, 0)
+    assert sample.accel_x_g == 0.0
+    assert sample.accel_y_g == 0.0
+    assert sample.accel_z_g == 0.0
+    assert sample.gyro_x_dps == 0.0
+    assert sample.gyro_y_dps == 0.0
+    assert sample.gyro_z_dps == 0.0
+
+
+def test_decode_little_endian_signed_values_and_unit_conversions() -> None:
+    # accel: +1000 mg, -250 mg, +500 mg; gyro: -125 (0.1 dps), +10 (0.1 dps), -1 (0.1 dps)
+    raw = struct.pack("<6h", 1000, -250, 500, -125, 10, -1)
+    sample = decode_imu_packet(raw)
+
+    assert sample.accel_x_mg == 1000
+    assert sample.accel_y_mg == -250
+    assert sample.accel_z_mg == 500
+    assert sample.gyro_x_deci_dps == -125
+    assert sample.gyro_y_deci_dps == 10
+    assert sample.gyro_z_deci_dps == -1
+
+    assert sample.accel_x_g == pytest.approx(1.0)
+    assert sample.accel_y_g == pytest.approx(-0.25)
+    assert sample.accel_z_g == pytest.approx(0.5)
+    assert sample.gyro_x_dps == pytest.approx(-12.5)
+    assert sample.gyro_y_dps == pytest.approx(1.0)
+    assert sample.gyro_z_dps == pytest.approx(-0.1)
+
+
+def test_decode_int16_min_and_max_bounds() -> None:
+    raw = struct.pack("<6h", -32768, 32767, -1, 32767, -32768, 0)
+    sample = decode_imu_packet(raw)
+
+    assert sample.accel_x_mg == -32768
+    assert sample.accel_y_mg == 32767
+    assert sample.accel_z_mg == -1
+    assert sample.gyro_x_deci_dps == 32767
+    assert sample.gyro_y_deci_dps == -32768
+    assert sample.gyro_z_deci_dps == 0
+
+    assert sample.accel_x_g == pytest.approx(-32.768)
+    assert sample.accel_y_g == pytest.approx(32.767)
+    assert sample.gyro_x_dps == pytest.approx(3276.7)
+    assert sample.gyro_y_dps == pytest.approx(-3276.8)
+
+
+def test_decode_accepts_bytes_bytearray_and_memoryview() -> None:
+    expected = ImuSample(12, -34, 998, 45, -67, 89)
+    raw = encode_imu_packet(expected)
+
+    assert decode_imu_packet(raw) == expected
+    assert decode_imu_packet(bytearray(raw)) == expected
+    assert decode_imu_packet(memoryview(raw)) == expected
+
+
+@pytest.mark.parametrize("length", [0, 1, 6, 11, 13, 20])
+def test_decode_rejects_wrong_packet_lengths(length: int) -> None:
+    payload = bytes(range(length))
+    with pytest.raises(PacketDecodeError, match=f"received {length} bytes"):
+        decode_imu_packet(payload)
