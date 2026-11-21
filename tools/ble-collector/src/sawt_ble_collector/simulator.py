@@ -271,6 +271,7 @@ def synthesize_semg_pro_packet(tick: int) -> bytes:
     checksum = sum(rows) & 0xFF
     return (
         SEMG_BT11_HEADER_PREFIX
+        + b"\x02\x55"
         + counter.to_bytes(2, "little")
         + meta
         + bytes(rows)

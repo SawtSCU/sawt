@@ -124,3 +124,10 @@ def test_decode_bt11_98_byte_frame_from_captured_hex() -> None:
     assert samples[0].channels == (0x78, 0x79, 0x7D, 0x79, 0x7D, 0x79, 0x7B, 0x79)
     assert samples[-1].channels == (0x79, 0x7A, 0x7D, 0x7A, 0x7D, 0x76, 0x7A, 0x79)
     assert decode_semg_payload(raw) == samples
+
+    # Also accept frames where bytes [4:6] vary (e.g. 01 2A observed on live BT-11)
+    alt_header = bytearray(raw)
+    alt_header[4:6] = b"\x01\x2a"
+    counter2, _, samples2 = decode_semg_bt11_frame(bytes(alt_header))
+    assert counter2 == 440
+    assert samples2 == samples

@@ -47,7 +47,7 @@ SEMG_PACKET_SIZE_BYTES = 16
 SEMG_STRUCT = struct.Struct("<8h")
 
 SEMG_BT11_FRAME_SIZE_BYTES = 98
-SEMG_BT11_HEADER_PREFIX = b"\xaa\xaa\x5f\x00\x02\x55"
+SEMG_BT11_HEADER_PREFIX = b"\xaa\xaa\x5f\x00"
 SEMG_BT11_SAMPLES_PER_FRAME = 10
 
 
@@ -166,11 +166,12 @@ def decode_semg_bt11_frame(
     """Decode a 98-byte BT-11(BLE) FFE2 notification frame.
 
     Observed frame layout:
-      [0:6]   AA AA 5F 00 02 55
+      [0:4]   AA AA 5F 00 (sync + 95-byte frame length)
+      [4:6]   frame flags / mode bytes (e.g. 02 55 or 01 2A)
       [6:8]   uint16 little-endian counter (increments by +20 per frame)
       [8:16]  8-byte metadata/status block
       [16:96] 10 x 8-byte unsigned channel samples (80 bytes)
-      [96:98] 2-byte trailer (checksum/status + 0x55)
+      [96:98] 2-byte trailer (checksum/status + end byte)
 
     Returns (counter, meta_bytes, samples).
     """
@@ -180,9 +181,9 @@ def decode_semg_bt11_frame(
             f"Expected {SEMG_BT11_FRAME_SIZE_BYTES}-byte BT-11 sEMG frame, received {len(view)} bytes"
         )
     raw = bytes(view)
-    if raw[:6] != SEMG_BT11_HEADER_PREFIX:
+    if raw[:4] != SEMG_BT11_HEADER_PREFIX:
         raise PacketDecodeError(
-            f"Invalid BT-11 sEMG header: expected {SEMG_BT11_HEADER_PREFIX.hex(' ')}, got {raw[:6].hex(' ')}"
+            f"Invalid BT-11 sEMG header: expected {SEMG_BT11_HEADER_PREFIX.hex(' ')}, got {raw[:4].hex(' ')}"
         )
     counter = int.from_bytes(raw[6:8], "little")
     meta_bytes = raw[8:16]
