@@ -21,14 +21,15 @@ from sawt_ble_collector.protocol import (
     DEFAULT_SERVICE_UUID,
     FIRMWARE_REVISION_CHAR_UUID,
     ImuSample,
-    SemgSample,
+    SEMG_BT11_HEADER_PREFIX,
+    SEMG_BT11_SAMPLES_PER_FRAME,
+    SEMG_CHANNEL_COUNT,
     encode_imu_packet,
-    encode_semg_packet,
 )
 
 SIMULATED_DEVICE_NAME = "XIAO-IMU"
 SIMULATED_DEVICE_ADDRESS = "00:00:00:00:00:00"
-SIMULATED_SEMG_DEVICE_NAME = "SEMG-PRO"
+SIMULATED_SEMG_DEVICE_NAME = "BT-11(BLE)"
 SIMULATED_SEMG_DEVICE_ADDRESS = "00:00:00:00:00:01"
 
 NotifyCallback = Callable[[object, bytearray], None]
@@ -258,18 +259,23 @@ class SimulatedXiaoImuGattServer:
 
 
 def synthesize_semg_pro_packet(tick: int) -> bytes:
-    """Generate a synthetic 16-byte 8-channel sEMG placeholder packet (<8h)."""
-    phase = tick * 0.35
-    channels = tuple(
-        int(
-            round(
-                (450 + 180 * math.sin(phase * 0.25 + ch * 0.8))
-                * math.sin(phase * (1.2 + 0.15 * ch) + ch)
-            )
-        )
-        for ch in range(8)
+    """Generate a synthetic 98-byte BT-11(BLE) FFE2 frame matching observed hex."""
+    counter = (tick * 20) & 0xFFFF
+    meta = bytes.fromhex("6F797F7F7FCD470A")
+    rows = bytearray()
+    for sample_idx in range(SEMG_BT11_SAMPLES_PER_FRAME):
+        phase = (tick * SEMG_BT11_SAMPLES_PER_FRAME + sample_idx) * 0.12
+        for ch in range(SEMG_CHANNEL_COUNT):
+            val = int(round(125 + 18 * math.sin(phase * (1.0 + 0.12 * ch) + ch)))
+            rows.append(max(0, min(255, val)))
+    checksum = sum(rows) & 0xFF
+    return (
+        SEMG_BT11_HEADER_PREFIX
+        + counter.to_bytes(2, "little")
+        + meta
+        + bytes(rows)
+        + bytes((checksum, 0x55))
     )
-    return encode_semg_packet(SemgSample(channels=channels))  # type: ignore[arg-type]
 
 
 class SimulatedSemgProGattServer(SimulatedXiaoImuGattServer):

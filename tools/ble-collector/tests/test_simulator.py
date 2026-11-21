@@ -19,7 +19,8 @@ from sawt_ble_collector.protocol import (
     DEFAULT_SERVICE_UUID,
     SEMG_CONTRACT_STATUS,
     decode_imu_packet,
-    decode_semg_packet,
+    decode_semg_bt11_frame,
+    decode_semg_payload,
 )
 from sawt_ble_collector.simulator import (
     SimulatedSemgProGattServer,
@@ -143,7 +144,8 @@ def test_dual_imu_and_semg_simulator_collection(tmp_path: Path) -> None:
             malformed_every_n=4,
         ) as semg_srv:
             raw_semg = await semg_srv.read_gatt_char(DEFAULT_SEMG_CHAR_UUID)
-            assert len(decode_semg_packet(raw_semg).channels) == 8
+            assert len(decode_semg_payload(raw_semg)) == 10
+            assert len(decode_semg_payload(raw_semg)[0].channels) == 8
 
             summary = await collect_dual_from_clients(
                 imu_srv,
@@ -186,5 +188,7 @@ def test_dual_imu_and_semg_simulator_collection(tmp_path: Path) -> None:
 def test_synthesize_semg_pro_packet_decodes_cleanly() -> None:
     for tick in range(5):
         payload = synthesize_semg_pro_packet(tick)
-        sample = decode_semg_packet(payload)
-        assert len(sample.channels) == 8
+        counter, _, samples = decode_semg_bt11_frame(payload)
+        assert counter == tick * 20
+        assert len(samples) == 10
+        assert len(samples[0].channels) == 8

@@ -266,6 +266,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="Quality status to record.",
     )
 
+    inspect_parser = subparsers.add_parser(
+        "inspect",
+        help="Connect to a BLE device, list GATT services/characteristics, and optionally log raw notify hex.",
+    )
+    inspect_parser.add_argument(
+        "device",
+        help="Target BLE address or advertised name (e.g. BT-11(BLE)).",
+    )
+    inspect_parser.add_argument(
+        "--char-uuid",
+        default=None,
+        help="Optional notify characteristic UUID to subscribe to and print raw hex.",
+    )
+    inspect_parser.add_argument(
+        "--duration",
+        type=float,
+        default=5.0,
+        help="Seconds to listen for notifications when --char-uuid is given (default: 5.0).",
+    )
+    inspect_parser.add_argument(
+        "--scan-timeout",
+        type=float,
+        default=5.0,
+        help="BLE scan timeout in seconds (default: 5.0).",
+    )
+
     subparsers.add_parser(
         "gui",
         help="Launch the built-in Tkinter desktop GUI.",
@@ -452,6 +478,31 @@ async def _run_collect(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_inspect(args: argparse.Namespace) -> int:
+    from bleak import BleakClient
+    from sawt_ble_collector.ble_client import resolve_device
+
+    target = await resolve_device(args.device, timeout=args.scan_timeout)
+    client_target = target.ble_device if target.ble_device is not None else target.address
+    async with BleakClient(client_target) as client:
+        print(f"Connected to {target.name or '<unnamed>'} ({target.address})")
+        for service in client.services:
+            print(f"SERVICE: {service.uuid} ({service.description})")
+            for ch in service.characteristics:
+                print(f"  CHAR: {ch.uuid} {list(ch.properties)} ({ch.description})")
+
+        if args.char_uuid:
+            print(f"\nListening on {args.char_uuid} for {args.duration:.1f}s...")
+
+            def _cb(_sender, data: bytearray) -> None:
+                print(f"LEN={len(data)} HEX={bytes(data).hex(' ')}")
+
+            await client.start_notify(args.char_uuid, _cb)
+            await asyncio.sleep(args.duration)
+            await client.stop_notify(args.char_uuid)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point."""
     parser = build_parser()
@@ -489,6 +540,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"Updated quality_status={updated['quality_status']} in {args.session_dir / 'metadata.json'}"
             )
             return 0
+        if args.command == "inspect":
+            return asyncio.run(_run_inspect(args))
         if args.command == "gui":
             from sawt_ble_collector.gui import main as gui_main
 

@@ -24,7 +24,7 @@ from sawt_ble_collector.protocol import (
     PacketDecodeError,
     SemgSample,
     decode_imu_packet,
-    decode_semg_packet,
+    decode_semg_payload,
 )
 from sawt_ble_collector.storage import (
     QualityStatus,
@@ -546,7 +546,7 @@ async def collect_dual_from_clients(
         receive_utc = utc_now_iso()
         receive_monotonic_ns = time.monotonic_ns()
         try:
-            sample = decode_semg_packet(data)
+            samples = decode_semg_payload(data)
         except PacketDecodeError as exc:
             writer.record_semg_malformed_packet()
             logger.warning("Dropping malformed sEMG packet: %s", exc)
@@ -554,13 +554,14 @@ async def collect_dual_from_clients(
                 on_semg_malformed(str(exc))
             return
 
-        writer.write_semg_sample(
-            sample,
-            host_receive_utc=receive_utc,
-            host_receive_monotonic_ns=receive_monotonic_ns,
-        )
-        if on_semg_sample is not None:
-            on_semg_sample(sample, receive_utc, receive_monotonic_ns)
+        for sample in samples:
+            writer.write_semg_sample(
+                sample,
+                host_receive_utc=receive_utc,
+                host_receive_monotonic_ns=receive_monotonic_ns,
+            )
+        if on_semg_sample is not None and samples:
+            on_semg_sample(samples[-1], receive_utc, receive_monotonic_ns)
 
     imu_sub = False
     semg_sub = False

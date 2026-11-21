@@ -80,6 +80,13 @@ def format_device_label(
     return f"{prefix}{name} ({device.address}) [{rssi}]"
 
 
+def _semg_bar_value(val: int) -> int:
+    """Map either 0..255 BT-11 counts (midpoint ~125) or signed int16 to 0..2000."""
+    if 0 <= val <= 255:
+        return min(2000, abs(val - 125) * 30)
+    return min(2000, abs(val))
+
+
 class SemgMonitorWindow:
     """Dedicated pop-out window for 8-channel SEMG PRO telemetry and UUID config."""
 
@@ -152,7 +159,7 @@ class SemgMonitorWindow:
 
     def update_bars(self, channels: tuple[int, ...]) -> None:
         for idx, val in enumerate(channels[:SEMG_CHANNEL_COUNT]):
-            self._bars[idx]["value"] = min(2000, abs(val))
+            self._bars[idx]["value"] = _semg_bar_value(val)
 
     def focus(self) -> None:
         self.win.deiconify()
@@ -1041,7 +1048,7 @@ class SawtCollectorApp:
             for idx, val in enumerate(semg_sample.channels[:SEMG_CHANNEL_COUNT]):
                 self.semg_channel_vars[idx].set(f"{val:+d}")
                 if idx < len(self._inline_semg_bars):
-                    self._inline_semg_bars[idx]["value"] = min(2000, abs(val))
+                    self._inline_semg_bars[idx]["value"] = _semg_bar_value(val)
             if self._semg_window is not None:
                 self._semg_window.update_bars(semg_sample.channels)
 

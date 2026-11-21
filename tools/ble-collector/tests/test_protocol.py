@@ -10,10 +10,13 @@ from sawt_ble_collector.protocol import (
     IMU_PACKET_SIZE_BYTES,
     ImuSample,
     PacketDecodeError,
+    SEMG_BT11_FRAME_SIZE_BYTES,
     SEMG_PACKET_SIZE_BYTES,
     SemgSample,
     decode_imu_packet,
+    decode_semg_bt11_frame,
     decode_semg_packet,
+    decode_semg_payload,
     encode_imu_packet,
     encode_semg_packet,
 )
@@ -95,3 +98,29 @@ def test_decode_semg_packet_signed_8_channels() -> None:
 def test_decode_semg_rejects_wrong_packet_lengths(length: int) -> None:
     with pytest.raises(PacketDecodeError, match=f"received {length} bytes"):
         decode_semg_packet(bytes(length))
+
+
+def test_decode_bt11_98_byte_frame_from_captured_hex() -> None:
+    # Exact 98-byte FFE2 notification captured in LightBlue at 00:55:26.108
+    raw = bytes.fromhex(
+        "AAAA5F000255B8016F797F7F7FCD470A"
+        "78797D797D797B79"
+        "77787D797D7C7C79"
+        "77777D787D7F7E79"
+        "76767D787E817F79"
+        "76767C787E848179"
+        "76757C787E86827A"
+        "7C7E7E7C7D6E767A"
+        "7B7D7E7B7D707779"
+        "7A7C7E7A7D737879"
+        "797A7D7A7D767A79"
+        "5255"
+    )
+    assert len(raw) == SEMG_BT11_FRAME_SIZE_BYTES
+    counter, meta, samples = decode_semg_bt11_frame(raw)
+    assert counter == 440
+    assert meta == bytes.fromhex("6F797F7F7FCD470A")
+    assert len(samples) == 10
+    assert samples[0].channels == (0x78, 0x79, 0x7D, 0x79, 0x7D, 0x79, 0x7B, 0x79)
+    assert samples[-1].channels == (0x79, 0x7A, 0x7D, 0x7A, 0x7D, 0x76, 0x7A, 0x79)
+    assert decode_semg_payload(raw) == samples
