@@ -8,37 +8,33 @@ import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
 import java.time.Instant;
-import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * RabbitMQ consumer for email notification events dispatched to {@code notifications.email}.
  * <p>
- * Implements in-memory idempotent deduplication with sliding TTL expiration to guard against
- * duplicate broker redeliveries. Distinguishes between retryable mail errors (re-thrown for
- * broker-level retry) and non-retryable fatal errors (rejected without requeueing to avoid queue poisoning).
+ * Uses PostgreSQL-backed atomic deduplication ({@code processed_email_events}) so duplicate broker
+ * redeliveries are safely ignored across multiple application instances and restarts. Distinguishes
+ * between retryable mail errors (re-thrown for broker-level retry) and non-retryable fatal errors
+ * (rejected without requeueing to avoid queue poisoning).
  */
 @Slf4j
 @Component
 @ConditionalOnProperty(name = "sawt.notification.consumer-enabled", havingValue = "true", matchIfMissing = true)
 class EmailNotificationConsumer {
 
-    /** Sliding window for deduplication cache entries. */
-    private static final Duration DEDUPE_TTL = Duration.ofMinutes(10);
-
-    /** Upper bound on in-memory deduplication cache size before trigger of expired entry eviction. */
-    private static final int MAX_CACHE_SIZE = 2048;
-
     private final MailTemplateRenderer templateRenderer;
     private final MailSender mailSender;
-    private final Map<UUID, Instant> processedEvents = new ConcurrentHashMap<>();
+    private final ProcessedEmailEventRepository processedEvents;
 
-    EmailNotificationConsumer(MailTemplateRenderer templateRenderer, MailSender mailSender) {
+    EmailNotificationConsumer(
+            MailTemplateRenderer templateRenderer,
+            MailSender mailSender,
+            ProcessedEmailEventRepository processedEvents) {
         this.templateRenderer = templateRenderer;
         this.mailSender = mailSender;
+        this.processedEvents = processedEvents;
     }
 
     /**
@@ -50,8 +46,8 @@ class EmailNotificationConsumer {
      */
     @RabbitListener(queues = RabbitTopologyConfig.EMAIL_QUEUE)
     void handle(NotificationRequested event) {
-        // Skip duplicate events already processed within the deduplication window
-        if (!markIfFirstTime(event.eventId())) {
+        // Atomically claim the event in PostgreSQL across all instances before doing external SMTP I/O
+        if (processedEvents.claim(event.eventId(), Instant.now()) == 0) {
             log.info("Skipping duplicate notification event {}", event.eventId());
             return;
         }
@@ -62,8 +58,8 @@ class EmailNotificationConsumer {
             log.info("Delivered {} email to {} (event {})",
                     event.type(), MaskUtil.email(event.to()), event.eventId());
         } catch (MailDeliveryException ex) {
-            // Evict event from cache on failure so broker-retried attempts are not mistakenly treated as duplicates
-            processedEvents.remove(event.eventId());
+            // Release claim on failure so broker retries or manual DLQ replays are not skipped as duplicates
+            releaseSafely(event.eventId());
 
             if (!ex.isRetryable()) {
                 // Permanent failures (bad recipient address, authentication failure) must not be requeued
@@ -76,31 +72,17 @@ class EmailNotificationConsumer {
             log.warn("Transient failure sending {} email to {} (event {}): {}",
                     event.type(), MaskUtil.email(event.to()), event.eventId(), ex.getMessage());
             throw ex;
+        } catch (RuntimeException ex) {
+            releaseSafely(event.eventId());
+            throw ex;
         }
     }
 
-    /**
-     * Atomically records the event ID in the deduplication cache if not already present or expired.
-     *
-     * @param eventId unique identifier of the notification event
-     * @return {@code true} if this is the first time observing this event, {@code false} if duplicate
-     */
-    private boolean markIfFirstTime(UUID eventId) {
-        Instant now = Instant.now();
-        // Prevent unbounded memory growth by pruning expired entries when capacity threshold is exceeded
-        if (processedEvents.size() > MAX_CACHE_SIZE) {
-            processedEvents.entrySet().removeIf(e -> e.getValue().isBefore(now));
+    private void releaseSafely(UUID eventId) {
+        try {
+            processedEvents.release(eventId);
+        } catch (RuntimeException releaseEx) {
+            log.error("Failed to release deduplication claim for notification event {}", eventId, releaseEx);
         }
-        Instant expiresAt = now.plus(DEDUPE_TTL);
-        Instant existing = processedEvents.putIfAbsent(eventId, expiresAt);
-        if (existing == null) {
-            return true;
-        }
-        // If entry has expired past TTL, allow reprocessing and refresh timestamp
-        if (existing.isBefore(now)) {
-            processedEvents.replace(eventId, existing, expiresAt);
-            return true;
-        }
-        return false;
     }
 }
