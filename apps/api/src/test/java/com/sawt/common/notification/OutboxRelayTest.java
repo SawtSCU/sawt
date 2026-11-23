@@ -7,6 +7,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
@@ -47,6 +48,8 @@ class OutboxRelayTest {
         }
     }
 
+    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+
     @Autowired
     private OutboxRepository outboxRepository;
 
@@ -77,7 +80,7 @@ class OutboxRelayTest {
                 event.eventId(),
                 "NotificationRequested",
                 "email.email_verification",
-                objectMapper.writeValueAsString(event)
+                objectMapper.convertValue(event, MAP_TYPE)
         ));
 
         outboxRelay.drainOnce();
@@ -105,7 +108,7 @@ class OutboxRelayTest {
                 event.eventId(),
                 "NotificationRequested",
                 "email.password_reset",
-                objectMapper.writeValueAsString(event)
+                objectMapper.convertValue(event, MAP_TYPE)
         );
         // Simulate 5 prior failed attempts so the next failure reaches max-attempts (6)
         for (int i = 0; i < 5; i++) {

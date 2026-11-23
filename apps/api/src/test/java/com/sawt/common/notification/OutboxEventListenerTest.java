@@ -46,7 +46,10 @@ class OutboxEventListenerTest {
         assertThat(saved.getId()).isEqualTo(event.eventId());
         assertThat(saved.getStatus()).isEqualTo(OutboxEntry.STATUS_PENDING);
         assertThat(saved.getRoutingKey()).isEqualTo("email.email_verification");
-        assertThat(saved.getPayload()).contains("tok-123");
+        assertThat(saved.getPayload())
+                .containsEntry("eventId", event.eventId().toString())
+                .containsKey("params");
+        assertThat(saved.getPayload().get("params").toString()).contains("tok-123");
     }
 
     @Test

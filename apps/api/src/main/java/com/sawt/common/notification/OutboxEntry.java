@@ -8,6 +8,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -41,7 +42,7 @@ class OutboxEntry {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "payload", columnDefinition = "jsonb")
-    private String payload;
+    private Map<String, Object> payload;
 
     @Column(name = "status", nullable = false, length = 16)
     private String status;
@@ -64,7 +65,7 @@ class OutboxEntry {
     protected OutboxEntry() {
     }
 
-    private OutboxEntry(UUID id, String eventType, String routingKey, String payload, Instant now) {
+    private OutboxEntry(UUID id, String eventType, String routingKey, Map<String, Object> payload, Instant now) {
         this.id = id;
         this.eventType = eventType;
         this.routingKey = routingKey;
@@ -82,10 +83,10 @@ class OutboxEntry {
      * @param id event correlation UUID
      * @param eventType name of the integration event type
      * @param routingKey broker routing key (e.g. {@code email.email_verification})
-     * @param payload serialized JSON payload
+     * @param payload JSON payload map
      * @return newly initialized pending outbox entry
      */
-    static OutboxEntry pending(UUID id, String eventType, String routingKey, String payload) {
+    static OutboxEntry pending(UUID id, String eventType, String routingKey, Map<String, Object> payload) {
         return new OutboxEntry(id, eventType, routingKey, payload, Instant.now());
     }
 
@@ -138,7 +139,7 @@ class OutboxEntry {
         return routingKey;
     }
 
-    String getPayload() {
+    Map<String, Object> getPayload() {
         return payload;
     }
 

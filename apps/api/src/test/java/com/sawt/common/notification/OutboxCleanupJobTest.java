@@ -8,6 +8,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,15 +32,15 @@ class OutboxCleanupJobTest {
 
     @Test
     void purgesSentAndDeadEntriesOlderThanCutoff() {
-        OutboxEntry sent = OutboxEntry.pending(UUID.randomUUID(), "NotificationRequested", "email.test", "{}");
+        OutboxEntry sent = OutboxEntry.pending(UUID.randomUUID(), "NotificationRequested", "email.test", Map.of());
         sent.markSent();
         outboxRepository.save(sent);
 
-        OutboxEntry dead = OutboxEntry.pending(UUID.randomUUID(), "NotificationRequested", "email.test", "{}");
+        OutboxEntry dead = OutboxEntry.pending(UUID.randomUUID(), "NotificationRequested", "email.test", Map.of());
         dead.markFailed("boom", Instant.now(), true);
         outboxRepository.save(dead);
 
-        OutboxEntry pending = OutboxEntry.pending(UUID.randomUUID(), "NotificationRequested", "email.test", "{}");
+        OutboxEntry pending = OutboxEntry.pending(UUID.randomUUID(), "NotificationRequested", "email.test", Map.of());
         outboxRepository.save(pending);
 
         Instant futureCutoff = Instant.now().plus(1, ChronoUnit.HOURS);

@@ -49,10 +49,13 @@ class AuditServiceTest {
 
         List<AuditService.AuditEntryView> entries = auditService.findByEventType(AuditEventType.LOGIN_FAILED);
         assertThat(entries).hasSize(1);
-        String meta = entries.getFirst().metadata();
-        assertThat(meta).contains("BAD_PASSWORD");
-        assertThat(meta).contains("[REDACTED]");
-        assertThat(meta).doesNotContain("plain-secret", "rt-123", "sec-456");
+        Map<String, Object> meta = entries.getFirst().metadata();
+        assertThat(meta)
+                .containsEntry("reason", "BAD_PASSWORD")
+                .containsEntry("password", "[REDACTED]")
+                .containsEntry("refreshToken", "[REDACTED]")
+                .containsEntry("apiSecret", "[REDACTED]");
+        assertThat(meta.values()).doesNotContain("plain-secret", "rt-123", "sec-456");
     }
 
     @Test
@@ -68,9 +71,8 @@ class AuditServiceTest {
 
         List<AuditService.AuditEntryView> entries = auditService.findByEventType(AuditEventType.SIGNUP);
         assertThat(entries).hasSize(1);
-        // JSONB normalizes whitespace, so compare without it
-        assertThat(entries.getFirst().metadata().replaceAll("\\s", ""))
-                .isEqualTo("{\"_error\":\"metadata_unserializable\"}");
+        assertThat(entries.getFirst().metadata())
+                .isEqualTo(Map.of("_error", "metadata_unserializable"));
     }
 
     @Test
