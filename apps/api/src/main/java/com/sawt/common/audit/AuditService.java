@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
@@ -23,7 +24,8 @@ import java.util.regex.Pattern;
 public class AuditService {
 
     private static final Pattern SENSITIVE_KEY = Pattern.compile("(?i).*(password|token|secret).*");
-    private static final String UNSERIALIZABLE_FALLBACK = "{\"_error\":\"metadata_unserializable\"}";
+    private static final Map<String, Object> UNSERIALIZABLE_FALLBACK = Map.of("_error", "metadata_unserializable");
+    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
     public record AuditEntryView(
             Long id,
@@ -31,7 +33,7 @@ public class AuditService {
             String eventType,
             String ipAddress,
             String userAgent,
-            String metadata,
+            Map<String, Object> metadata,
             Instant createdAt
     ) {}
 
@@ -92,14 +94,14 @@ public class AuditService {
 
     private void persist(AuditEventType eventType, UUID userId, Map<String, Object> metadata) {
         RequestContextProvider.RequestMetadata ctx = requestContextProvider.current();
-        String metadataJson = serializeMetadata(redact(metadata));
+        Map<String, Object> sanitizedMetadata = normalizeMetadata(redact(metadata));
 
         auditLogRepository.save(new AuditLog(
                 userId,
                 eventType.name(),
                 ctx.ipAddress(),
                 ctx.userAgent(),
-                metadataJson
+                sanitizedMetadata
         ));
     }
 
@@ -119,12 +121,14 @@ public class AuditService {
         return sanitized;
     }
 
-    private String serializeMetadata(Map<String, Object> metadata) {
+    private Map<String, Object> normalizeMetadata(Map<String, Object> metadata) {
         if (metadata == null || metadata.isEmpty()) {
             return null;
         }
         try {
-            return objectMapper.writeValueAsString(metadata);
+            // Round-trip via ObjectMapper so unserializable values trigger the fallback before persistence
+            String json = objectMapper.writeValueAsString(metadata);
+            return objectMapper.readValue(json, MAP_TYPE);
         } catch (RuntimeException ex) {
             log.warn("Failed to serialize audit metadata, using fallback: {}", ex.getMessage());
             return UNSERIALIZABLE_FALLBACK;

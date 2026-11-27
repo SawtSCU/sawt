@@ -13,6 +13,7 @@ import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -43,7 +44,7 @@ class AuditLog {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "metadata", columnDefinition = "jsonb")
-    private String metadata;
+    private Map<String, Object> metadata;
 
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
@@ -52,7 +53,7 @@ class AuditLog {
     protected AuditLog() {
     }
 
-    AuditLog(UUID userId, String eventType, String ipAddress, String userAgent, String metadata) {
+    AuditLog(UUID userId, String eventType, String ipAddress, String userAgent, Map<String, Object> metadata) {
         this.userId = userId;
         this.eventType = eventType;
         this.ipAddress = ipAddress;
@@ -80,7 +81,7 @@ class AuditLog {
         return userAgent;
     }
 
-    String getMetadata() {
+    Map<String, Object> getMetadata() {
         return metadata;
     }
 

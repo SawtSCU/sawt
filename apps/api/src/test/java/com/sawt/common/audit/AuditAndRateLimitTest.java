@@ -197,9 +197,9 @@ class AuditAndRateLimitTest {
         for (AuditService.AuditEntryView entry : events) {
             assertThat(entry.ipAddress()).isEqualTo("203.0.113.10");
             if (entry.metadata() != null) {
-                assertThat(entry.metadata()).doesNotContain(rawPassword);
-                assertThat(entry.metadata()).doesNotContain(refresh1);
-                assertThat(entry.metadata()).doesNotContain(verificationToken);
+                assertThat(entry.metadata().toString()).doesNotContain(rawPassword);
+                assertThat(entry.metadata().toString()).doesNotContain(refresh1);
+                assertThat(entry.metadata().toString()).doesNotContain(verificationToken);
             }
         }
     }
@@ -238,7 +238,7 @@ class AuditAndRateLimitTest {
         assertThat(rateLimitEvents)
                 .anySatisfy(entry -> {
                     assertThat(entry.ipAddress()).isEqualTo(testIp);
-                    assertThat(entry.metadata()).contains("/api/v1/auth/forgot-password");
+                    assertThat(entry.metadata()).containsEntry("path", "/api/v1/auth/forgot-password");
                 });
     }
 }

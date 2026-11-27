@@ -4,7 +4,10 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
+
+import java.util.Map;
 
 /**
  * Transactional event listener that bridges in-process domain events to the outbox table.
@@ -16,6 +19,8 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 @EnableConfigurationProperties(NotificationProperties.class)
 class OutboxEventListener {
+
+    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
     private final OutboxRepository outboxRepository;
     private final ObjectMapper objectMapper;
@@ -36,7 +41,7 @@ class OutboxEventListener {
      */
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
     void onNotificationRequested(NotificationRequested event) {
-        String payload = objectMapper.writeValueAsString(event);
+        Map<String, Object> payload = objectMapper.convertValue(event, MAP_TYPE);
         String routingKey = "email." + event.type().name().toLowerCase();
         outboxRepository.save(OutboxEntry.pending(
                 event.eventId(),

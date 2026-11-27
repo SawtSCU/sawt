@@ -80,7 +80,7 @@ class OutboxRelay {
             List<OutboxEntry> due = outboxRepository.lockDueBatch(Instant.now(), properties.batchSize());
             for (OutboxEntry entry : due) {
                 try {
-                    NotificationRequested event = objectMapper.readValue(
+                    NotificationRequested event = objectMapper.convertValue(
                             entry.getPayload(), NotificationRequested.class);
                     publisher.publish(event);
                     entry.markSent();
