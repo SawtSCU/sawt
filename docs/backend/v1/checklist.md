@@ -1,5 +1,7 @@
 # Backend V1 Checklist
 
+Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design & Schema: [design.md](design.md) · Visual: [v1-design.excalidraw](v1-design.excalidraw) · OpenAPI: [contracts/openapi.yml](../../../contracts/openapi.yml)
+
 - [x] **Settle the Phase 1 contract and open decisions**
   - [x] Define request and response JSON.
   - [x] Use `POST /api/v1/auth/signup` consistently in the API contract and project docs.
@@ -41,22 +43,42 @@
 
 - [ ] **Build the shared security & infrastructure kernel (`com.sawt.common`)**
   - [x] Implement Spring Security configuration (`SecurityFilterChain`) in `common.security`.
-  - [ ] Configure CORS (`CorsConfigurationSource` / `.cors(...)` in `SecurityConfig`).
   - [x] Implement Argon2id password hashing and HS256 JWT token handling/validation in `common.security`.
   - [ ] Migrate JWT signing from HS256 to asymmetric signing (`RS256` or `ES256`) with key rotation support (per `decisions-and-flows.md`).
   - [x] Implement global exception handling (`@ControllerAdvice`) and standardized `ErrorResponse` in `common.exception`.
   - [x] Configure in-memory Bucket4j rate limiting (`RateLimitFilter`) and hardened security audit event logging in `common.audit` (fail-closed auth events, `REQUIRES_NEW` for `LOGIN_FAILED`/`RATE_LIMIT_EXCEEDED`, secret redaction, 90-day retention).
   - [ ] Upgrade rate limiting from in-memory `ConcurrentHashMap` to Redis-backed Bucket4j if deploying multiple API instances.
+  - [ ] Brute-force and account-enumeration protection _(per `decisions-and-flows.md` §3.2)_:
+    - [ ] Rate-limit login, registration, password-reset, and OTP-verification endpoints _(`signup`, `login`, `refresh`, `forgot-password`, and `resend-verification` are limited in `RateLimitFilter`; `reset-password`, `verify-email`, and future OTP/MFA endpoints are not yet included)_.
+    - [ ] Apply limits using both account identifiers and IP addresses _(currently IP-only in `RateLimitFilter`)_.
+    - [x] Use temporary throttling (`429` + `Retry-After`) and avoid permanent account lockouts.
+    - [ ] Add progressive delays for repeated failures and automated detection of suspicious login patterns _(`LOGIN_FAILED` and `RATE_LIMIT_EXCEEDED` are currently audit-logged only)_.
+    - [x] Return generic responses that do not reveal whether an account exists.
+    - [ ] Use shared storage such as Redis for rate limiting in distributed deployments _(see Redis-backed Bucket4j item above)_.
   - [x] Implement transactional outbox + RabbitMQ relay in `common.notification` and generic SMTP + Thymeleaf HTML templates (`ar`/`en`) in `common.mail`.
+  - [ ] Implement authorization, RBAC, and admin protection _(per `decisions-and-flows.md` §6; admin functionality planned)_:
+    - [ ] **Role-Based Access Control (RBAC):** define and enforce roles such as `USER`, `ADMIN`, and `MODERATOR` (DB schema, JWT claims/authorities, and `SecurityConfig`).
+    - [ ] **Object-level authorization:** ensure users cannot access another user's resources by changing an object ID _(currently `/api/v1/me` and `/api/v1/users/me/**` derive user identity from JWT `sub`; enforce ownership checks on future ID-addressed resources)_.
+    - [ ] **Function-level authorization:** protect administrative operations on the backend (`ADMIN` / `MODERATOR` route & role checks), even if hidden in the Android UI.
+    - [ ] **Property-level authorization:** prevent users from modifying protected fields such as roles, account status, or ownership.
+    - [x] Use dedicated request DTOs and explicit mapping instead of binding client input directly to persistence entities.
+    - [ ] Apply method-level authorization (`@EnableMethodSecurity` / `@PreAuthorize`) to sensitive business operations.
 
 - [x] **Implement the authentication vertical slice (`com.sawt.auth`)**
   - [x] Implement `RefreshToken` and `OneTimeToken` JPA entities and repositories in `com.sawt.auth`.
   - [x] Implement `AuthService` and `TokenService` with atomic rotating opaque refresh tokens (hashed) and revocation.
   - [x] Add `AuthController` exposing signup, login, refresh, logout, email verification, resend verification, forgot-password, and reset-password endpoints with slice DTOs.
-  - [ ] Implement Google Sign-In (`POST /api/v1/auth/google`) *(deferred to post-V1; `users.google_sub` and OpenAPI route already exist)*.
+  - [ ] Implement Google Sign-In (`POST /api/v1/auth/google`) _(deferred to post-V1; `users.google_sub` and OpenAPI route already exist)_.
+  - [ ] Implement Multi-Factor Authentication (`com.sawt.auth`) _(deferred to post-V1: P1/P2 per `decisions-and-flows.md` §3.3 & §13)_:
+    - [ ] Support TOTP authenticator applications (`/api/v1/auth/mfa/setup`, `/verify`, `/disable` with encrypted TOTP secrets) and single-use recovery codes _(P1)_.
+    - [ ] Require step-up authentication for sensitive operations where appropriate _(P1)_.
+    - [ ] Do not issue a fully authenticated access token before all required authentication factors are completed _(P1)_.
+    - [ ] Do not treat SMS OTP as the strongest MFA option.
+    - [ ] Consider passkeys/WebAuthn for phishing-resistant authentication _(P2)_.
   - [x] Provide a development mail-capture option for email-dependent flows.
   - [x] Define production email delivery.
   - [x] Ensure forgot-password responses do not reveal whether an account exists.
+  - [ ] Notify users about important account changes _(per `decisions-and-flows.md` §3.4; `NotificationType` currently only covers `EMAIL_VERIFICATION` and `PASSWORD_RESET`, not post-change alerts such as password reset completed, password/email changes, or MFA/account changes)_.
 
 - [x] **Implement the user & onboarding vertical slice (`com.sawt.user`)**
   - [x] Implement `User`, `UserProfile`, `SetupProgress`, and `Device` JPA entities and repositories in `com.sawt.user`.
@@ -87,8 +109,8 @@
 - **JWT Signing (Gap)**: `JwtService` currently signs access tokens with symmetric **HS256** (`sawt.jwt.secret`); `decisions-and-flows.md` specifies asymmetric **RS256/ES256** signing with key rotation.
 - **CORS (Gap)**: No `CorsConfigurationSource` or `.cors(...)` configuration is currently present in `SecurityConfig`.
 - **Google Sign-In (Deferred)**: `POST /api/v1/auth/google` is defined in `contracts/openapi.yml` and backed by `users.google_sub`, but endpoint/service implementation is deferred to post-V1.
+- **Multi-Factor Authentication (Deferred)**: TOTP MFA (`/api/v1/auth/mfa/setup`, `/verify`, `/disable`), single-use recovery codes, and step-up authentication are scoped as P1 (Phase 6), and passkeys/WebAuthn as P2 (Phase 8) in `decisions-and-flows.md`; not yet implemented in V1.
 
 ## Phase 1 Completion Criteria
 
 Phase 1 is complete when a user can signup, complete the profile and ordered setup, log in, and rotate or revoke refresh tokens—the roadmap’s stated exit criteria.
-

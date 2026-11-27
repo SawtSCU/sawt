@@ -10,10 +10,10 @@
   - [ ] Add the token refresh interceptor and onboarding state routing.
   - [ ] Implement the Signup → Profile & Language → Connection → Calibration → Emergency Setup → Phone Compatibility flow.
 
-- [ ] **Phase 2 – Local-First Sync Client**
-  - [ ] Add `SyncOutbox` and `SyncCursor` to Room.
-  - [ ] Build the background sync worker to push queued edits and pull server deltas.
-  - [ ] Propagate deletions as tombstones and apply pulled changes locally.
+- [ ] **Phase 2 – Local-First Sync Client (Room + PowerSync)**
+  - [ ] Integrate the PowerSync Kotlin SDK with Room (initialize Room schema before PowerSync starts).
+  - [ ] Wire the PowerSync connector to `POST /api/v1/sync/upload` using Phase 1 JWT auth and device ID.
+  - [ ] Expose Room DAO `Flow`s and PowerSync sync status (`synced`, `pending`, `offline`) to Compose via repositories/ViewModels.
 
 - [ ] **Phase 3 – Streaming Translation Client**
   - [ ] Define the volatile `StreamSession` state machine.
@@ -30,14 +30,14 @@
 
 - [x] **Phase 1 – Core Backend V1 (`com.sawt.auth`, `com.sawt.user`, `com.sawt.common`)**
   - [x] Implement V1 Flyway schema (`users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, `audit_log`, `event_outbox`), `com.sawt.auth`, `com.sawt.user`, and `com.sawt.common` (Argon2id, HS256 JWT, Bucket4j in-memory rate limiting, audit logging, outbox + RabbitMQ + SMTP/Thymeleaf mail, and slice/E2E tests).
-  - [ ] Finish remaining [V1 checklist](v1/checklist.md) gaps: asymmetric JWT signing (`RS256`/`ES256`), CORS configuration in `SecurityConfig`, and *(post-V1)* `POST /api/v1/auth/google`.
+  - [ ] Finish remaining [V1 checklist](v1/checklist.md) gaps: asymmetric JWT signing (`RS256`/`ES256`), CORS configuration in `SecurityConfig`, and _(post-V1)_ `POST /api/v1/auth/google`.
 
 - [ ] **Phase 2 – Local-First Sync API (`com.sawt.sync` & `com.sawt.account` slices)**
-  - [ ] Create the Phase 2 PostgreSQL sequence and entities: `sync_server_seq`, `phrase_groups`, `favorite_phrases`, `user_settings`, `emergency_config`, `emergency_contacts`, and `calibration_hints`.
-  - [ ] Add user-scoped composite keys, `client_updated_at`, `server_seq`, and tombstone fields.
-  - [ ] Apply AES-256-GCM column encryption to emergency contact data.
-  - [ ] Implement `POST /api/v1/sync/{entity}/push` with batch handling and last-write-wins conflict resolution.
-  - [ ] Implement `GET /api/v1/sync/{entity}/pull?cursor=` with deltas, tombstones, and `nextCursor`.
+  - [ ] Create the Phase 2 PostgreSQL tables (`V9`–`V15`): `phrase_groups`, `favorite_phrases`, `user_settings`, `emergency_config`, `emergency_contacts`, `erasure_requests`, and `event_outbox.user_id` *(with `calibration_hints` postponed)*.
+  - [ ] Use PowerSync-compatible single-column `id UUID PRIMARY KEY` (`CHECK (id = user_id)` for singletons), indexed `user_id`, `client_updated_at`, `last_modified_device_id`, and `deleted_at` tombstones (with immediate PII nulling on `emergency_contacts`).
+  - [ ] Implement `POST /api/v1/sync/upload` (PowerSync upload connector) with whole-row LWW (`+5m` clamp / `-1y` reject), ownership checks, and per-user caps.
+  - [ ] Configure PowerSync Sync Rules (`WHERE user_id = bucket.user_id AND deleted_at IS NULL`) and expose `/.well-known/jwks.json` for custom JWT auth.
+  - [ ] Implement `GET /api/v1/me/export` and `DELETE /api/v1/users/me` (`ExportContributor` & `ErasureStep` SPIs).
 
 - [ ] **Phase 3 – API & Service Contracts**
   - [ ] Maintain OpenAPI specifications for the Phase 1–2 REST endpoints.
