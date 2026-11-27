@@ -156,16 +156,16 @@ class AuditAspectTest {
         }
     }
 
-    static class SampleInnerService {
+    public static class SampleInnerService {
         @Transactional
         @Audited(AuditEventType.EMAIL_VERIFIED)
-        void innerAction(UUID innerId) {
+        public void innerAction(UUID innerId) {
             AuditContext.userId(innerId);
             AuditContext.meta("scope", "inner");
         }
     }
 
-    static class SampleAuditedService {
+    public static class SampleAuditedService {
 
         private final JdbcTemplate jdbcTemplate;
         private final SampleInnerService innerService;
@@ -181,17 +181,17 @@ class AuditAspectTest {
                 userId = "#uid",
                 metadata = "allDevices=#all"
         )
-        void declarativeLogout(UUID uid, boolean all) {
+        public void declarativeLogout(UUID uid, boolean all) {
         }
 
         @Transactional
         @Audited(AuditEventType.EMAIL_VERIFIED)
-        void authenticatedAction() {
+        public void authenticatedAction() {
         }
 
         @Transactional
         @Audited(value = AuditEventType.PASSWORD_RESET_REQUESTED, conditional = true)
-        void conditionalAction(UUID uid, boolean shouldRecord) {
+        public void conditionalAction(UUID uid, boolean shouldRecord) {
             if (shouldRecord) {
                 AuditContext.userId(uid);
                 AuditContext.markRecorded();
@@ -200,7 +200,7 @@ class AuditAspectTest {
 
         @Transactional
         @Audited(AuditEventType.NONE)
-        void failClosedAction(UUID userId, String email) {
+        public void failClosedAction(UUID userId, String email) {
             jdbcTemplate.update(
                     "INSERT INTO users (id, email, email_verified) VALUES (?, ?, false)",
                     userId,
@@ -210,7 +210,7 @@ class AuditAspectTest {
 
         @Transactional
         @Audited(value = AuditEventType.LOGIN_SUCCESS, onFailure = AuditEventType.LOGIN_FAILED)
-        void failingAction(UUID userId, String email) {
+        public void failingAction(UUID userId, String email) {
             jdbcTemplate.update(
                     "INSERT INTO users (id, email, email_verified) VALUES (?, ?, false)",
                     userId,
@@ -222,7 +222,7 @@ class AuditAspectTest {
 
         @Transactional
         @Audited(AuditEventType.SIGNUP)
-        void outerAction(UUID outerId, UUID innerId) {
+        public void outerAction(UUID outerId, UUID innerId) {
             AuditContext.userId(outerId);
             AuditContext.meta("scope", "outer");
             innerService.innerAction(innerId);
