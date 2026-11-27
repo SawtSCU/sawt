@@ -24,12 +24,15 @@ This document is the engineering rationale and Graduation Project (GP) defense r
 ## 1. Local-First Architecture with PowerSync & User-Scoped UUID Keys
 
 ### 1.1 What It Is
+
 In a traditional **Cloud-First (Request/Response)** app, creating or editing a record requires an immediate HTTP call to the server; if the phone has no internet, the action fails or blocks. In a **Local-First Architecture**, the mobile device's local database (Android Room / SQLite) is the primary source of truth for the UI. Reads and writes happen instantaneously on-device (<1 ms), while **PowerSync** streams server changes down from PostgreSQL and queues local mutations to upload through a Spring Boot upload connector whenever connectivity is available.
 
 ### 1.2 Problem & Context in Sawt
+
 Sawt is an assistive communication and emergency safety system for Deaf and speech-impaired users. A user must be able to access and edit their **Favorite Phrases**, **Phrase Groups**, **User Settings**, **Emergency SOS Configuration**, and **Emergency Contacts** inside an elevator, hospital basement, or metro station with zero cellular signal, and have those changes seamlessly converge across their phone and tablet when back online.
 
 ### 1.3 Our Decision & Handling Techniques
+
 - **Five Synced Entities in Phase 2:**
   | Entity / Table Name | Cardinality | ID Strategy |
   | :--- | :--- | :--- |
@@ -49,11 +52,13 @@ Sawt is an assistive communication and emergency safety system for Deaf and spee
   - The Spring Boot upload connector extracts `jwtUserId` exclusively from the verified Access JWT `sub` claim (never trusting `user_id` from the request body). If an upload references an existing `id` owned by a different user (`row.user_id != jwtUserId`), the connector rejects it with `403 Forbidden` without mutating or leaking the row.
 
 ### 1.4 Alternatives Considered & Why Rejected
+
 - **Composite Primary Key `(user_id, id)` with Fixed Singleton UUID (`00000000-...-0001`):** Incompatible with PowerSync's single-`id` PK requirement without hacking synthetic `"user_id:record_id"` concatenated keys into Sync Rules, Room, and the upload connector.
 - **ULID (`TEXT`) Primary Keys:** Compatible with PowerSync and time-sortable, but introduces mixed ID types (`TEXT` in Phase 2 vs. `UUID` in Phase 1) and extra ULID libraries/validators on both Android and Spring Boot for negligible B-tree benefit at Sawt's per-user row caps.
 - **Server-Assigned Auto-Increment IDs (`BIGSERIAL`):** Requires offline clients to invent temporary negative IDs and rewrite all local foreign keys (`group_id`) after syncing with the server.
 
 ### 1.5 References
+
 - [Kleppmann et al., "Local-First Software: You Own Your Data, in spite of the Cloud" (Ink & Switch)](https://www.inkandswitch.com/local-first/)
 - [PowerSync Documentation — Architecture & Schema](https://docs.powersync.com/)
 
@@ -62,12 +67,15 @@ Sawt is an assistive communication and emergency safety system for Deaf and spee
 ## 2. Conflict Resolution: Whole-Row LWW & Clock-Skew Clamping
 
 ### 2.1 What It Is
+
 PowerSync handles streaming downloads and local upload queuing, **not** conflict resolution. When Device A and Device B are both offline and edit the same record `R`, a **write-write conflict** occurs when their uploads reach the Spring Boot upload connector. **Whole-Row Last-Write-Wins (LWW)** resolves conflicts deterministically by attaching a wall-clock timestamp and device identifier `(client_updated_at, device_id)` to every row mutation and defining a strict **total ordering** across all edits.
 
 ### 2.2 Problem & Context in Sawt
+
 Network delivery order is unpredictable: Device A might edit a phrase at `10:00` while on a train (offline) and upload it at `12:00`, whereas Device B edited the same phrase at `11:00` (online) and uploaded it at `11:00`. If the upload connector blindly overwrote rows in **server-arrival order**, Device A's stale `10:00` edit arriving at `12:00` would overwrite Device B's newer `11:00` edit.
 
 ### 2.3 Our Decision & Handling Techniques
+
 1. **Deterministic Lexicographical Comparison `(client_updated_at, device_id)`:**
    - Given an incoming record $R_{\text{in}}$ and existing server record $R_{\text{db}}$ (verified to belong to `jwtUserId`):
      - **Incoming Wins ($R_{\text{in}} > R_{\text{db}}$):** If `in.client_updated_at > db.client_updated_at`, OR (`in.client_updated_at == db.client_updated_at` AND `in.device_id > db.last_modified_device_id`). The connector updates the row in PostgreSQL and returns `APPLIED`. PowerSync replicates the update to all of the user's devices.
@@ -98,28 +106,34 @@ flowchart TD
 ```
 
 ### 2.4 Alternatives Considered & Why Rejected
+
 - **Field-Level LWW (Per-Column Timestamps):** Doubles editable columns on every synced table and adds per-field SQL merge complexity across Postgres, Room, and the upload connector. Rejected in favor of whole-row simplicity.
 - **Hybrid Logical Clocks (HLC) + Rejecting Future Timestamps:** Requires persisted HLC state management on Android, and rejecting future-clock writes with `400` forces the PowerSync upload queue to discard user edits instead of clamping them safely.
 - **CRDTs (Conflict-Free Replicated Data Types):** Overkill for single-user phrases, settings, and contacts where concurrent offline editing of the same long text field does not occur.
 - **Manual User Conflict Prompts (`409 Conflict`):** Degrades accessibility on a mobile assistive communication app.
 
 ### 2.5 Trade-offs & Defense Q&A
+
 - **Whole-Record LWW vs. Field-Level Merge:** Because LWW operates at the row level, if Device A toggles `haptics_enabled = false` offline at `10:01` and Device B toggles `history_recording_enabled = false` offline at `10:02` in `user_settings`, Device B's whole row wins at `10:02`. This is an explicit simplicity trade-off for Phase 2; if independent toggling becomes frequent, settings can be decomposed into per-key rows without changing the sync protocol.
 
 ### 2.6 References
-- [Martin Kleppmann, *Designing Data-Intensive Applications* (Chapter 5: Replication — "Last Write Wins")](https://dataintensive.net/)
+
+- [Martin Kleppmann, _Designing Data-Intensive Applications_ (Chapter 5: Replication — "Last Write Wins")](https://dataintensive.net/)
 
 ---
 
 ## 3. PowerSync Replication, Sync Rules & Custom JWT/JWKS Auth
 
 ### 3.1 What It Is
+
 Instead of writing and maintaining a custom `SyncOutbox`, `SyncCursor`, `sync_server_seq`, per-user `pg_advisory_xact_lock`, `/pull` pagination endpoints, and new-device bootstrap logic, Sawt uses **PowerSync** as the sync engine between PostgreSQL and Android Room/SQLite.
 
 ### 3.2 Problem & Context in Sawt
+
 Hand-written incremental pull engines are notorious for subtle bugs (out-of-order sequence visibility, missed rows across page boundaries, crash-inconsistent cursor advancement, and separate full-bootstrap code paths for newly signed-in devices). Using PowerSync gives Sawt real-time streaming sync and automatic new-device bootstrap out of the box while keeping PostgreSQL as the single source of truth.
 
 ### 3.3 Our Decision & Handling Techniques
+
 1. **PostgreSQL Logical Replication to PowerSync:**
    - PowerSync connects to PostgreSQL via logical replication (WAL publication covering the 5 Phase 2 synced tables) and maintains user-scoped sync buckets.
 2. **User-Scoped Sync Rules (Live Rows Only):**
@@ -164,10 +178,12 @@ sequenceDiagram
 ```
 
 ### 3.4 Alternatives Considered & Why Rejected
+
 - **Custom Push/Pull Sync (`SyncOutbox` + `SyncCursor` + `sync_server_seq` + `pg_advisory_xact_lock`):** Full internal control, but adds weeks of custom sync-engine plumbing, polling/WebSocket transport, and concurrency-testing burden on both backend and Android.
 - **Switching Auth to Firebase Auth / Auth0 / Keycloak:** Unnecessary because Phase 1 Spring Security + JWT is already built and PowerSync natively accepts custom JWTs via JWKS.
 
 ### 3.5 Trade-offs
+
 - **PowerSync Service Dependency:** Adds PowerSync (managed cloud or self-hosted container) plus Postgres `wal_level = logical` to the deployment topology.
 - **Beta Room Integration:** Requires strict initialization ordering (Room creates schema before PowerSync starts) and verification with SQLCipher on Android.
 
@@ -176,15 +192,19 @@ sequenceDiagram
 ## 4. Upload Connector Validation, Soft References & Resource Caps
 
 ### 4.1 What It Is
+
 When an Android device comes back online, PowerSync drains its local CRUD queue by calling Sawt's Spring Boot upload connector (`POST /api/v1/sync/upload`). In an eventually consistent offline system, child records (`favorite_phrases`) may reference parent categories (`phrase_groups.id`) that have not yet been uploaded or that were deleted on another device.
 
 ### 4.2 Problem & Context in Sawt
+
 If `favorite_phrases.group_id` had a hard PostgreSQL `FOREIGN KEY` referencing `phrase_groups(id)`, two normal offline scenarios would break with `500 / 409 Foreign Key Violation`:
+
 1. The client uploads a `favorite_phrase` before its `phrase_group`.
 2. Device A deletes a `phrase_group` while Device B creates a new `favorite_phrase` in that group offline and uploads it later.
 
 ### 4.3 Our Decision & Handling Techniques
-- **Soft Reference (`group_id` without Hard FK):** `favorite_phrases.group_id` is indexed by partial composite index `idx_favorite_phrases_group (user_id, group_id) WHERE group_id IS NOT NULL`, with **no database foreign key constraint**. If a referenced group is missing or tombstoned, the client UI renders the phrase under *"Ungrouped"* without ever failing an upload.
+
+- **Soft Reference (`group_id` without Hard FK):** `favorite_phrases.group_id` is indexed by partial composite index `idx_favorite_phrases_group (user_id, group_id) WHERE group_id IS NOT NULL`, with **no database foreign key constraint**. If a referenced group is missing or tombstoned, the client UI renders the phrase under _"Ungrouped"_ without ever failing an upload.
 - **Atomic Batch Processing & Intra-Batch Deduplication:**
   - Each upload batch accepts up to **100 operations** (max body **256 KB**; larger payloads return `413 SYNC_BATCH_TOO_LARGE`).
   - If a batch contains multiple operations for the same `(entity, id)`, the connector collapses them to the entry with the highest `(client_updated_at, device_id)` before applying.
@@ -200,12 +220,15 @@ If `favorite_phrases.group_id` had a hard PostgreSQL `FOREIGN KEY` referencing `
 ## 5. Tombstones for Delete-vs-Edit LWW & Indefinite Server Retention
 
 ### 5.1 What It Is
+
 With PowerSync filtering `WHERE user_id = bucket.user_id AND deleted_at IS NULL`, setting `deleted_at = now()` in PostgreSQL automatically causes PowerSync to remove that row from every other device's local SQLite database. However, **PostgreSQL still retains the soft-deleted row as a Tombstone** (`deleted_at IS NOT NULL`) rather than executing a hard `DELETE`.
 
 ### 5.2 Problem & Context in Sawt
+
 If PostgreSQL hard-deleted a row immediately when Device A deleted it at `10:15`, and Device B (offline since `09:50`) later uploaded an older edit from `10:00`, the upload connector would see "row does not exist" and accidentally **resurrect** the deleted phrase! Keeping the tombstone in PostgreSQL preserves `client_updated_at = 10:15` so LWW compares `10:00 < 10:15` and rejects the stale edit.
 
 ### 5.3 Our Decision & Handling Techniques
+
 1. **Tombstone Creation & Resurrection:**
    - Uploading a delete sets `deleted_at = server_now`, updates `client_updated_at` and `last_modified_device_id`, and immediately wipes PII columns on `emergency_contacts` (`name = NULL, phone = NULL`).
    - Because PowerSync Sync Rules filter `AND deleted_at IS NULL`, PowerSync immediately removes the row from all connected devices — Android Room DAOs do not store tombstones or filter `deleted_at`.
@@ -241,9 +264,11 @@ sequenceDiagram
 ## 6. Emergency Contacts Storage & Immediate Tombstone PII Hygiene
 
 ### 6.1 Problem & Context in Sawt
+
 `emergency_contacts` stores the names and phone numbers of family members or caregivers who receive emergency SOS alerts (`F7`). The Android app syncs these contacts into its local encrypted Room database so it can dispatch silent emergency SMS even without internet access, and `GET /api/v1/me/export` includes them in the user's GDPR data export.
 
 ### 6.2 Our Decision & Handling Techniques
+
 - **Standard `VARCHAR` Columns (`name`, `phone`):** Protected by TLS in transit and database disk encryption at rest—matching `users.email` and `user_profiles`—and avoiding operational key-management overhead in PostgreSQL.
 - **Immediate PII Wipe on Tombstone:**
   - Enforced at the database level by `ck_emergency_contacts_live`: when `deleted_at IS NOT NULL`, both `name` and `phone` **must** be `NULL`.
@@ -251,6 +276,7 @@ sequenceDiagram
 - **Log & Audit Redaction:** Contact `name` and `phone` values are never logged in application logs or `audit_log` metadata.
 
 ### 6.3 Alternatives Considered & Why Rejected
+
 - **Application-Layer AES-256-GCM + AAD Binding:** Evaluated and deferred to avoid key-management and DB-debugging overhead for an MVP when TLS + disk encryption at rest + immediate tombstone PII nulling already satisfy the data-protection requirements.
 - **Client-Side End-to-End Encryption (E2EE) for Contacts:** Used in Phase 5 for conversation history backups (`backups/`), but rejected for emergency contacts because `GET /api/v1/me/export` must assemble a human-readable GDPR JSON export on the server.
 
@@ -259,26 +285,32 @@ sequenceDiagram
 ## 7. GDPR Data Portability (Streaming Export) & Staged Account Erasure Pipeline
 
 ### 7.1 What It Is
+
 Modern data-protection regulations (GDPR Articles 17 & 20, Egyptian Personal Data Protection Law No. 151 of 2020) grant users two fundamental rights:
+
 1. **Right to Data Portability (`GET /api/v1/me/export`):** Receive a structured, machine-readable copy of all personal data held by the service.
 2. **Right to Erasure / "Right to be Forgotten" (`DELETE /api/v1/users/me`):** Permanently purge the user's account and personal data across all storage engines, while leaving a non-identifying operational proof that the erasure request was fulfilled.
 
 ### 7.2 Problem & Context in Sawt
+
 Because Sawt uses **Vertical Slice Architecture**, `com.sawt.account` must not directly import the package-private JPA repositories of `com.sawt.user`, `com.sawt.auth`, `com.sawt.sync`, or future Phase 5 `com.sawt.backup`. At the same time, account deletion spans multiple resources (cancelling pending outbox emails, revoking sessions, deleting PostgreSQL tables, and in Phase 5 deleting S3/R2 object storage). If step 3 fails halfway through, the system must record the failure and allow safe, idempotent retry.
 
 ### 7.3 Our Decision & Handling Techniques
 
 #### A. Open-Closed Cross-Slice SPI (`ExportContributor` & `ErasureStep`)
+
 - `com.sawt.account.spi` defines two Spring interfaces:
   - `ExportContributor`: Implemented by `user`, `sync`, and `audit` slices to contribute their section to the JSON export stream without breaking slice encapsulation.
   - `ErasureStep` (ordered via `@Order`): Each slice/storage layer registers an idempotent deletion step. Adding Phase 5 S3/R2 backup deletion later requires only adding a new `S3BackupErasureStep` bean—zero changes to `ErasureService` (**Open-Closed Principle**).
 
 #### B. Data Export Security (`GET /api/v1/me/export`)
+
 - **Included:** User profile, language preferences, setup progress, registered devices (excluding FCM `push_token`), live synced records (`deleted_at IS NULL`, including emergency contacts), and the user's retained `audit_log` entries.
 - **Strictly Excluded:** `password_hash`, `google_sub`, `refresh_tokens`, `one_time_tokens`, `push_token`, `event_outbox`, and deleted tombstones.
 - **Response Hardening:** Streamed as `application/json` with `Content-Disposition: attachment` and `Cache-Control: no-store` so shared proxies or browsers never cache exported PII. Records an `EXPORT_REQUESTED` audit event; rate-limited to **3 requests/hour**.
 
 #### C. Staged Account Erasure Pipeline (`DELETE /api/v1/users/me`)
+
 1. **Step-Up Password Re-Authentication:** A stolen or unattended unlocked phone with a valid 15-minute JWT must not be able to permanently destroy the user's account. The endpoint requires the user's current password in the request body (verified via Argon2id).
 2. **Independent Erasure Tracking (`erasure_requests` via `REQUIRES_NEW`):**
    - Before touching user data, `ErasureService` opens an independent transaction (`REQUIRES_NEW`) and inserts a row into `erasure_requests` (`user_ref = userId`, `status = IN_PROGRESS`, `steps = {}`).
@@ -323,6 +355,7 @@ sequenceDiagram
 ```
 
 ### 7.4 Alternatives Considered & Why Rejected
+
 - **Soft-Deleting `users` (`deleted_at`) Forever Instead of Hard Cascade Delete:** Violates GDPR Right to Erasure if personal data remains indefinitely in primary tables.
 - **Hard-Deleting Everything Without an `erasure_requests` Table:** Leaves zero audit proof if a former user or regulator asks whether an erasure request was completed, and leaves no state to track multi-store cleanup once S3/R2 object storage is added in Phase 5.
 
@@ -331,12 +364,15 @@ sequenceDiagram
 ## 8. End-to-End Multi-Device Convergence & Verification
 
 ### 8.1 Client Sync Lifecycle (Android Room + PowerSync)
+
 1. **Startup:** Android initializes the Room schema first, then connects the PowerSync SDK using a short-lived JWT minted by `com.sawt.auth` / `com.sawt.sync`.
 2. **Local Writes:** UI mutations go through Repository classes to Room; PowerSync records them in its local upload queue and calls `POST /api/v1/sync/upload` whenever online.
 3. **Live Reads:** Room DAOs expose Kotlin `Flow`s; ViewModels collect them as UI state alongside PowerSync's observable sync status (`synced`, `pending`, `offline`). Compose recomposes automatically as PowerSync applies server diffs.
 
 ### 8.2 Verification Matrix
+
 All Phase 2 guarantees are verified through automated unit, slice, and multi-device tests tracked in [checklist.md](checklist.md):
+
 - **LWW & Clock-Skew Unit Tests:** Lexicographical `(client_updated_at, device_id)` tie-breaker, exact replay idempotency, `+5m` future clamp, `-1y` rejection, and tombstone resurrection.
 - **Tenancy & Singleton Tests:** Cross-user ID collision rejection (`403 Forbidden`), `CHECK (id = user_id)` singleton enforcement on `user_settings` and `emergency_config`, and device ownership checks.
 - **Emergency Contact Tombstone Tests:** `ck_emergency_contacts_live` enforcement and immediate `name`/`phone` nulling on delete.
@@ -348,7 +384,7 @@ All Phase 2 guarantees are verified through automated unit, slice, and multi-dev
 ## 9. References
 
 - [Kleppmann et al., "Local-First Software: You Own Your Data, in spite of the Cloud"](https://www.inkandswitch.com/local-first/)
-- [Martin Kleppmann, *Designing Data-Intensive Applications* (Replication & Conflict Resolution)](https://dataintensive.net/)
+- [Martin Kleppmann, _Designing Data-Intensive Applications_ (Replication & Conflict Resolution)](https://dataintensive.net/)
 - [PowerSync Documentation — Sync Rules, Custom Auth & Room Integration](https://docs.powersync.com/)
 - [PostgreSQL Foreign Key Constraints (`ON DELETE CASCADE` / `SET NULL`)](https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-FK)
 - [OWASP API Security Top 10:2023](https://owasp.org/API-Security/)

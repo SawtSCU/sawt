@@ -84,18 +84,18 @@ class AuditAndRateLimitTest {
 
         // 1. Signup
         mockMvc.perform(post("/api/v1/auth/signup")
-                        .header("X-Forwarded-For", "203.0.113.10")
-                        .header("User-Agent", "SawtAndroid/1.0")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "firstName": "Omar",
-                                  "lastName": "Ahmed",
-                                  "email": "%s",
-                                  "password": "%s",
-                                  "passwordConfirm": "%s"
-                                }
-                                """.formatted(email, rawPassword, rawPassword)))
+                .header("X-Forwarded-For", "203.0.113.10")
+                .header("User-Agent", "SawtAndroid/1.0")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {
+                          "firstName": "Omar",
+                          "lastName": "Ahmed",
+                          "email": "%s",
+                          "password": "%s",
+                          "passwordConfirm": "%s"
+                        }
+                        """.formatted(email, rawPassword, rawPassword)))
                 .andExpect(status().isCreated());
 
         outboxTestSupport.drainOnce();
@@ -105,51 +105,52 @@ class AuditAndRateLimitTest {
 
         UUID userId = userService.findCredentialsByEmail(email).orElseThrow().userId();
 
-        // 2. Failed login (wrong password) -> 401 INVALID_CREDENTIALS, but audit event must persist!
+        // 2. Failed login (wrong password) -> 401 INVALID_CREDENTIALS, but audit event
+        // must persist!
         mockMvc.perform(post("/api/v1/auth/login")
-                        .header("X-Forwarded-For", "203.0.113.10")
-                        .header("User-Agent", "SawtAndroid/1.0")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "email": "%s",
-                                  "password": "WrongPassword123!",
-                                  "device": {
-                                    "deviceId": "%s",
-                                    "platform": "android",
-                                    "name": "Pixel 8"
-                                  }
-                                }
-                                """.formatted(email, deviceId)))
+                .header("X-Forwarded-For", "203.0.113.10")
+                .header("User-Agent", "SawtAndroid/1.0")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {
+                          "email": "%s",
+                          "password": "WrongPassword123!",
+                          "device": {
+                            "deviceId": "%s",
+                            "platform": "android",
+                            "name": "Pixel 8"
+                          }
+                        }
+                        """.formatted(email, deviceId)))
                 .andExpect(status().isUnauthorized());
 
         // 3. Verify email
         mockMvc.perform(post("/api/v1/auth/verify-email")
-                        .header("X-Forwarded-For", "203.0.113.10")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "token": "%s"
-                                }
-                                """.formatted(verificationToken)))
+                .header("X-Forwarded-For", "203.0.113.10")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {
+                          "token": "%s"
+                        }
+                        """.formatted(verificationToken)))
                 .andExpect(status().isOk());
 
         // 4. Successful login
         MvcResult loginRes = mockMvc.perform(post("/api/v1/auth/login")
-                        .header("X-Forwarded-For", "203.0.113.10")
-                        .header("User-Agent", "SawtAndroid/1.0")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "email": "%s",
-                                  "password": "%s",
-                                  "device": {
-                                    "deviceId": "%s",
-                                    "platform": "android",
-                                    "name": "Pixel 8"
-                                  }
-                                }
-                                """.formatted(email, rawPassword, deviceId)))
+                .header("X-Forwarded-For", "203.0.113.10")
+                .header("User-Agent", "SawtAndroid/1.0")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {
+                          "email": "%s",
+                          "password": "%s",
+                          "device": {
+                            "deviceId": "%s",
+                            "platform": "android",
+                            "name": "Pixel 8"
+                          }
+                        }
+                        """.formatted(email, rawPassword, deviceId)))
                 .andExpect(status().isOk())
                 .andReturn();
 
@@ -158,26 +159,26 @@ class AuditAndRateLimitTest {
 
         // 5. Rotate refresh token
         mockMvc.perform(post("/api/v1/auth/refresh")
-                        .header("X-Forwarded-For", "203.0.113.10")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "refreshToken": "%s",
-                                  "deviceId": "%s"
-                                }
-                                """.formatted(refresh1, deviceId)))
+                .header("X-Forwarded-For", "203.0.113.10")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {
+                          "refreshToken": "%s",
+                          "deviceId": "%s"
+                        }
+                        """.formatted(refresh1, deviceId)))
                 .andExpect(status().isOk());
 
         // 6. Replay refresh1 -> 401 REFRESH_TOKEN_REUSED, must log TOKEN_REUSE_DETECTED
         mockMvc.perform(post("/api/v1/auth/refresh")
-                        .header("X-Forwarded-For", "203.0.113.10")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "refreshToken": "%s",
-                                  "deviceId": "%s"
-                                }
-                                """.formatted(refresh1, deviceId)))
+                .header("X-Forwarded-For", "203.0.113.10")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {
+                          "refreshToken": "%s",
+                          "deviceId": "%s"
+                        }
+                        """.formatted(refresh1, deviceId)))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("REFRESH_TOKEN_REUSED"));
 
@@ -190,8 +191,7 @@ class AuditAndRateLimitTest {
                 AuditEventType.EMAIL_VERIFIED.name(),
                 AuditEventType.LOGIN_SUCCESS.name(),
                 AuditEventType.TOKEN_ROTATED.name(),
-                AuditEventType.TOKEN_REUSE_DETECTED.name()
-        );
+                AuditEventType.TOKEN_REUSE_DETECTED.name());
 
         // Verify IP & User-Agent captured and secrets never appear in audit logs
         for (AuditService.AuditEntryView entry : events) {
@@ -217,24 +217,24 @@ class AuditAndRateLimitTest {
         // Consume all 25 tokens in the bucket
         for (int i = 0; i < 25; i++) {
             mockMvc.perform(post("/api/v1/auth/forgot-password")
-                            .header("X-Forwarded-For", testIp)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(payload))
+                    .header("X-Forwarded-For", testIp)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(payload))
                     .andExpect(status().isOk());
         }
 
         // 26th request from the same IP to the same endpoint -> 429 RATE_LIMITED
         mockMvc.perform(post("/api/v1/auth/forgot-password")
-                        .header("X-Forwarded-For", testIp)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(payload))
+                .header("X-Forwarded-For", testIp)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().exists("Retry-After"))
                 .andExpect(jsonPath("$.code").value("RATE_LIMITED"))
                 .andExpect(jsonPath("$.requestId").isNotEmpty());
 
-        List<AuditService.AuditEntryView> rateLimitEvents =
-                auditService.findByEventType(AuditEventType.RATE_LIMIT_EXCEEDED);
+        List<AuditService.AuditEntryView> rateLimitEvents = auditService
+                .findByEventType(AuditEventType.RATE_LIMIT_EXCEEDED);
         assertThat(rateLimitEvents)
                 .anySatisfy(entry -> {
                     assertThat(entry.ipAddress()).isEqualTo(testIp);

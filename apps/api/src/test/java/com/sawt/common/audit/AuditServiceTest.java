@@ -12,7 +12,6 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -49,12 +48,9 @@ class AuditServiceTest {
                 "nested", Map.of(
                         "authorization", "Bearer abc",
                         "apiKey", "key-789",
-                        "safe", "ok"
-                ),
+                        "safe", "ok"),
                 "items", List.of(
-                        Map.of("otp", "123456", "cookie", "sid=xyz", "credential", "cred", "passwordHash", "h1")
-                )
-        ));
+                        Map.of("otp", "123456", "cookie", "sid=xyz", "credential", "cred", "passwordHash", "h1"))));
 
         List<AuditService.AuditEntryView> entries = auditService.findByEventType(AuditEventType.LOGIN_FAILED);
         assertThat(entries).hasSize(1);
@@ -67,15 +63,14 @@ class AuditServiceTest {
         assertThat(meta.get("nested")).isEqualTo(Map.of(
                 "authorization", "[REDACTED]",
                 "apiKey", "[REDACTED]",
-                "safe", "ok"
-        ));
+                "safe", "ok"));
         assertThat(meta.get("items")).isEqualTo(List.of(Map.of(
                 "otp", "[REDACTED]",
                 "cookie", "[REDACTED]",
                 "credential", "[REDACTED]",
-                "passwordHash", "[REDACTED]"
-        )));
-        assertThat(meta.toString()).doesNotContain("plain-secret", "rt-123", "sec-456", "Bearer abc", "key-789", "123456", "sid=xyz");
+                "passwordHash", "[REDACTED]")));
+        assertThat(meta.toString()).doesNotContain("plain-secret", "rt-123", "sec-456", "Bearer abc", "key-789",
+                "123456", "sid=xyz");
     }
 
     @Test

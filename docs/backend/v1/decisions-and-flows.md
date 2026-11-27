@@ -25,12 +25,15 @@ This document is the engineering rationale and Graduation Project (GP) defense r
 ## 1. Vertical Slice Architecture
 
 ### 1.1 What It Is
+
 Traditional backend applications use **Horizontal Layered (N-Tier) Architecture**, grouping code by technical role (`controllers/`, `services/`, `repositories/`, `models/`). **Vertical Slice Architecture** instead organizes code around **business capabilities (features/domains)**—such as `auth`, `user`, `sync`, or `translation`. Each slice is a self-contained package (`com.sawt.<slice>`) that owns its HTTP/gRPC endpoints, service logic, DTOs, validation rules, JPA entities, and package-private repositories from top to bottom.
 
 ### 1.2 Problem & Context in Sawt
+
 Sawt's backend evolves across six distinct phases (Auth/Onboarding, Offline Sync, Real-Time gRPC Sign Translation, Speech/Model Delivery, E2EE Backups, and Live Calls/Dictionary). In a horizontal layered structure, adding a new phase touches every global folder and encourages services to reach directly into unrelated database tables, creating a tightly coupled monolith.
 
 ### 1.3 Our Decision & Handling Techniques
+
 - **Feature Slices (`com.sawt.<slice>`):** Every domain lives in its own top-level package (`com.sawt.auth`, `com.sawt.user` in V1).
 - **Package-Private Persistence:** Spring Data JPA repositories (`RefreshTokenRepository`, `UserRepository`, etc.) are declared package-private (no `public` modifier) so the Java compiler prevents other slices from querying or mutating another slice's tables directly.
 - **Explicit Inter-Slice Contracts:** When `com.sawt.auth` needs to look up a user, verify an email, or register a device, it calls explicit public methods on `UserService` or publishes an internal Spring application event (`NotificationRequested`).
@@ -57,29 +60,35 @@ flowchart TB
 ```
 
 ### 1.4 Alternatives Considered & Why Rejected
+
 - **Horizontal Layered Architecture (`controllers/`, `services/`, `repositories/`):** Rejected because all repositories must be `public` to be called from `services/`, making it trivial for developers to bypass domain rules by injecting any repository anywhere.
 - **Microservices from Day 1:** Rejected because running separate deployables for `auth`, `user`, and `sync` introduces distributed transactions, network serialization overhead, and operational complexity before the workload requires independent scaling. Vertical slices inside a modular monolith give clean boundaries now and make extracting a slice (like the Phase 3 Python AI worker) straightforward later.
 
 ### 1.5 Trade-offs & Defense Q&A
+
 - **Trade-off:** Cross-slice joins are intentionally avoided; slices coordinate in application code or via explicit read contributor interfaces (such as Phase 2's `ExportContributor`).
-- **Defense Q&A — *"How do you prevent a developer from turning Vertical Slices into a distributed-monolith mess inside one JVM?"*** By keeping repositories package-private, forbidding circular slice dependencies, and using Spring's in-process `@TransactionalEventListener` for decoupled side effects (like queuing emails) within the same database transaction.
+- **Defense Q&A — _"How do you prevent a developer from turning Vertical Slices into a distributed-monolith mess inside one JVM?"_** By keeping repositories package-private, forbidding circular slice dependencies, and using Spring's in-process `@TransactionalEventListener` for decoupled side effects (like queuing emails) within the same database transaction.
 
 ---
 
 ## 2. Password Hashing with Argon2id
 
 ### 2.1 What It Is
+
 **Password hashing** transforms a secret password into a fixed-length, irreversible digest using a one-way cryptographic function and a unique random **salt** (random bytes added before hashing so two users with the same password never share the same hash).
 
 **Argon2** (winner of the 2015 Password Hashing Competition, standardized in [RFC 9106](https://www.rfc-editor.org/rfc/rfc9106.html)) is a **memory-hard** key derivation function. Unlike CPU-only hashes, Argon2 forces the verifier to allocate and repeatedly read/write a large block of RAM (`m`) over multiple passes (`t`) across parallel lanes (`p`). It has three variants:
+
 - **Argon2d:** Data-dependent memory access (fastest defense against GPU cracking, but vulnerable to side-channel timing attacks).
 - **Argon2i:** Data-independent memory access (resists side-channel attacks, but weaker against time-memory trade-off attacks).
 - **Argon2id:** A hybrid that runs Argon2i on the first pass and Argon2d on subsequent passes, combining side-channel resistance with strong GPU/ASIC resistance.
 
 ### 2.2 Problem & Context in Sawt
+
 Human passwords have low, predictable entropy. If an attacker obtains a database dump (`users.password_hash`), they can run offline dictionary and brute-force attacks at billions of guesses per second on GPUs or custom ASICs unless each guess is computationally and memory-wise expensive.
 
 ### 2.3 Our Decision & Handling Techniques
+
 - **Algorithm:** **Argon2id only** (via Spring Security's `Argon2PasswordEncoder` / BouncyCastle), with no legacy fallback.
 - **Configured Parameters in Sawt:**
   - **Salt length:** 16 bytes (128 bits, cryptographically random per password)
@@ -91,29 +100,34 @@ Human passwords have low, predictable entropy. If an attacker obtains a database
 - **Nullable for Federated Auth:** `password_hash` is nullable to support future Google OAuth-only accounts (`users.google_sub`) without dummy passwords.
 
 ### 2.4 Alternatives Considered & Why Rejected
-| Algorithm | Why Rejected |
-| :--- | :--- |
-| **Fast Hashes (`SHA-256`, `SHA-512`, `MD5`)** | Designed for speed, not password storage. Modern GPUs compute tens of billions of SHA-256 hashes per second, making offline cracking trivial even with salts. |
-| **PBKDF2** | CPU-hard only (uses minimal RAM). Attackers can parallelize thousands of PBKDF2 cores on cheap GPUs/ASICs. Useful only when strict FIPS-140 compliance forbids newer algorithms. |
-| **bcrypt** | Silently truncates passwords longer than **72 bytes** (which breaks long passphrases or multi-byte Arabic UTF-8 strings where each character takes 2 bytes) and uses only 4 KiB of state, offering much weaker memory hardness than Argon2id. |
-| **scrypt** | Memory-hard, but lacks Argon2id's hybrid protection against cache-timing side-channel attacks and flexible independent tuning of memory vs. time. |
+
+| Algorithm                                     | Why Rejected                                                                                                                                                                                                                                  |
+| :-------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Fast Hashes (`SHA-256`, `SHA-512`, `MD5`)** | Designed for speed, not password storage. Modern GPUs compute tens of billions of SHA-256 hashes per second, making offline cracking trivial even with salts.                                                                                 |
+| **PBKDF2**                                    | CPU-hard only (uses minimal RAM). Attackers can parallelize thousands of PBKDF2 cores on cheap GPUs/ASICs. Useful only when strict FIPS-140 compliance forbids newer algorithms.                                                              |
+| **bcrypt**                                    | Silently truncates passwords longer than **72 bytes** (which breaks long passphrases or multi-byte Arabic UTF-8 strings where each character takes 2 bytes) and uses only 4 KiB of state, offering much weaker memory hardness than Argon2id. |
+| **scrypt**                                    | Memory-hard, but lacks Argon2id's hybrid protection against cache-timing side-channel attacks and flexible independent tuning of memory vs. time.                                                                                             |
 
 ### 2.5 Trade-offs & Defense Q&A
+
 - **Trade-off (Security vs. Denial-of-Service):** Every login or signup allocates **64 MiB** of server RAM for the duration of the hash (~100–250 ms). If 50 concurrent login requests hit the API simultaneously, hashing alone consumes ~3.2 GiB of RAM.
-- **Handling Technique:** Rate limiting (`RateLimitFilter`, Section 3) sits *in front* of the controller so flood requests are rejected with `429 Too Many Requests` before Argon2id is ever invoked.
+- **Handling Technique:** Rate limiting (`RateLimitFilter`, Section 3) sits _in front_ of the controller so flood requests are rejected with `429 Too Many Requests` before Argon2id is ever invoked.
 
 ---
 
 ## 3. Brute-Force Protection, Rate Limiting, and Anti-Enumeration
 
 ### 3.1 What It Is
+
 - **Rate Limiting (Token Bucket):** Controls how frequently a client can call an endpoint. Each client key gets a bucket holding $N$ tokens that refills at a fixed rate; when the bucket is empty, requests are rejected with `HTTP 429 Too Many Requests` and a `Retry-After` header.
-- **Account Enumeration:** A vulnerability where an attacker can tell whether an email address is registered by observing differences in HTTP status codes, response messages (e.g., *"Email not found"* vs. *"Wrong password"*), or response timing.
+- **Account Enumeration:** A vulnerability where an attacker can tell whether an email address is registered by observing differences in HTTP status codes, response messages (e.g., _"Email not found"_ vs. _"Wrong password"_), or response timing.
 
 ### 3.2 Problem & Context in Sawt
+
 Because Sawt serves Deaf and speech-impaired users, revealing whether a specific person has an account in an assistive health/disability app is a direct privacy leak. In addition, unthrottled auth endpoints allow credential stuffing (testing leaked email/password pairs) and Argon2id CPU/RAM exhaustion.
 
 ### 3.3 Our Decision & Handling Techniques
+
 - **Token-Bucket Throttling (`Bucket4j`):** `RateLimitFilter` enforces per-endpoint token buckets before request processing:
   - Protected routes in V1: `signup`, `login`, `refresh`, `forgot-password`, and `resend-verification`.
   - When exceeded, the filter writes a `RATE_LIMIT_EXCEEDED` audit event in an independent transaction and returns `429 RATE_LIMITED` with `Retry-After`.
@@ -124,10 +138,12 @@ Because Sawt serves Deaf and speech-impaired users, revealing whether a specific
   - `POST /api/v1/auth/signup`: If an email is already registered, the API avoids leaking account details in public error messages.
 
 ### 3.4 Alternatives Considered & Why Rejected
+
 - **Fixed-Window Counter vs. Token Bucket (Bucket4j):** Fixed-window counters allow a 2x burst at the boundary between two windows (e.g., 10 requests at `12:00:59` and 10 at `12:01:00`). Token bucket smoothly enforces both burst capacity and sustained refill rate.
 - **Permanent Account Lockout after $N$ Failures:** Rejected because it enables trivial targeted Denial-of-Service against known user emails.
 
 ### 3.5 Trade-offs & Current V1 Gaps
+
 - **V1 Implementation vs. Multi-Instance Production:** V1 stores Bucket4j state in an in-memory `ConcurrentHashMap` keyed by client IP (`X-Forwarded-For` when behind a trusted proxy).
 - **Production Upgrade Path (Tracked in [checklist.md](checklist.md)):**
   1. Back Bucket4j with **Redis** (`infra/docker-compose.yaml`) so rate limits are shared across multiple API replicas.
@@ -139,12 +155,15 @@ Because Sawt serves Deaf and speech-impaired users, revealing whether a specific
 ## 4. Single-Use Verification & Recovery Tokens (SHA-256 + Row Locking)
 
 ### 4.1 What It Is
+
 When a user signs up or requests a password reset, the server sends an email containing a **one-time bearer token** (`one_time_tokens` table). Anyone who possesses that token string within its validity window can complete the action.
 
 ### 4.2 Problem & Context in Sawt
+
 If the server stored raw verification or password-reset tokens in PostgreSQL, a read-only SQL injection or database backup leak would let an attacker immediately hijack accounts by reading unconsumed reset tokens. Furthermore, if two concurrent HTTP requests submit the same reset token at the exact same millisecond, a race condition (TOCTOU — Time-of-Check to Time-of-Use) could consume the token twice.
 
 ### 4.3 Our Decision & Handling Techniques
+
 1. **High-Entropy Generation:** `OneTimeTokenService` generates **32 cryptographically random bytes (256 bits)** using `SecureRandom` and encodes them as a 43-character URL-safe Base64 string.
 2. **SHA-256 Digest Storage (`token_hash`):** Only the hex-encoded **SHA-256 hash** of the raw token is stored in `one_time_tokens.token_hash` (with a unique B-tree index `uq_one_time_tokens_hash`). The raw token exists only in memory and in the transactional outbox payload until the email is dispatched.
 3. **Purpose Binding (`type`):** Each token is bound to its `OneTimeTokenType` (`EMAIL_VERIFICATION` or `PASSWORD_RESET`). A verification token hash is rejected if submitted to `/reset-password`.
@@ -195,11 +214,13 @@ sequenceDiagram
 ```
 
 ### 4.4 Alternatives Considered & Why Rejected
+
 - **Why SHA-256 here when we rejected SHA-256 for passwords in Section 2?**
-  - *Defense Answer:* Human passwords have low entropy (~30–50 bits), so an attacker can enumerate candidates offline unless the hash is slow (Argon2id). A generated token has **256 bits of uniform cryptographic entropy** ($2^{256} \approx 1.15 \times 10^{77}$ possibilities). Brute-forcing a 256-bit value is physically impossible even with SHA-256, and SHA-256 takes microseconds and zero extra RAM—allowing O(1) indexed database lookup (`WHERE token_hash = ?`) which salted Argon2id cannot do!
+  - _Defense Answer:_ Human passwords have low entropy (~30–50 bits), so an attacker can enumerate candidates offline unless the hash is slow (Argon2id). A generated token has **256 bits of uniform cryptographic entropy** ($2^{256} \approx 1.15 \times 10^{77}$ possibilities). Brute-forcing a 256-bit value is physically impossible even with SHA-256, and SHA-256 takes microseconds and zero extra RAM—allowing O(1) indexed database lookup (`WHERE token_hash = ?`) which salted Argon2id cannot do!
 - **6-Digit Numeric OTP vs. 256-Bit URL Token:** A 6-digit code has only $10^6$ (1 million) combinations (~20 bits of entropy) and requires strict per-token attempt counters to prevent brute-forcing within 10 minutes. A 256-bit URL-safe token is unguessable and activates in one tap from the user's email client.
 
 ### 4.5 Trade-offs & Failure Modes
+
 - **Database Table Growth:** Consumed and expired rows remain in `one_time_tokens` with `used_at` or past `expires_at`. Security correctness never depends on deleting expired rows because `expires_at > now()` and `used_at IS NULL` are checked on every read.
 
 ---
@@ -207,20 +228,25 @@ sequenceDiagram
 ## 5. Hybrid Token & Session Architecture (Stateless JWT + Rotating Refresh Token Families)
 
 ### 5.1 What It Is
+
 Modern mobile APIs separate authentication credentials into two tiers:
+
 1. **Access Token (Short-lived Stateless JWT):** A compact, digitally signed JSON payload (`sub`, `email`, `iat`, `exp`, `iss`) sent in `Authorization: Bearer <jwt>` on every API request. The server verifies its cryptographic signature in memory without querying the database on every call.
 2. **Refresh Token (Long-lived Stateful Opaque Token):** A random secret stored in the database (`refresh_tokens` table) used exclusively at `POST /api/v1/auth/refresh` to obtain a new token pair when the access token expires.
 3. **Refresh Token Rotation & Family Tracking:** Every time a refresh token is used, it is marked consumed/revoked (`replaced_by_id`) and a brand-new refresh token is issued sharing the same `family_id`. If an already-rotated token is ever presented again, the server knows the token was stolen and replayed, and immediately revokes the **entire `family_id`**.
 
 ### 5.2 Problem & Context in Sawt
+
 A mobile assistive app cannot ask a Deaf user to type their password every 15 minutes—sessions must last for weeks (30 days). However:
+
 - If we used a **30-day stateless JWT** alone, it could never be revoked on logout, password reset, or device theft without a database lookup on every request.
 - If we used a **static 30-day refresh token** without rotation, a stolen refresh token could be silently used by an attacker alongside the legitimate user for a month without detection.
 
 ### 5.3 Our Decision & Handling Techniques
+
 - **Access Token TTL:** **15 minutes (`900s`)**. Keeps the stateless revocation blind spot small while avoiding frequent database hits during active translation/sync sessions.
 - **Refresh Token TTL:** **30 days (`2,592,000s`)**, generated as 32 random bytes (256 bits) and stored as a **SHA-256 `token_hash`** in `refresh_tokens`.
-- **Session & Device Binding:** Each refresh token row links to `user_id` and `device_id` (`devices` table), enabling both single-session logout and *"logout from all devices"* (`logoutAllDevices = true`).
+- **Session & Device Binding:** Each refresh token row links to `user_id` and `device_id` (`devices` table), enabling both single-session logout and _"logout from all devices"_ (`logoutAllDevices = true`).
 - **Atomic Rotation with Zero Grace Window (`family_id` + `replaced_by_id`):**
   - On `POST /api/v1/auth/refresh`, `TokenService` locks the refresh token row (`SELECT ... FOR UPDATE`).
   - **Case 1 — Valid & Unused (`revoked_at IS NULL`, `replaced_by_id IS NULL`, `expires_at > now()`):** Creates a successor token in the same `family_id`, sets `revoked_at = now()` and `replaced_by_id = newToken.id` on the old row, and returns the new pair.
@@ -257,10 +283,12 @@ sequenceDiagram
 ```
 
 ### 5.4 Alternatives Considered & Why Rejected
+
 - **Server-Side Opaque Session ID on Every Request:** Requires a PostgreSQL or Redis lookup on every single HTTP request and gRPC translation stream frame. Rejected to keep hot-path API & streaming authentication stateless.
 - **Refresh Grace Window (e.g., allowing a rotated token to work for 10 seconds):** Often used for flaky web clients, but creates a 10-second window where an attacker and victim can both use a stolen token without triggering theft detection. Rejected in V1; instead, the Android OkHttp authenticator serializes refresh calls with a mutex so concurrent mobile requests never send duplicate refresh calls.
 
 ### 5.5 Trade-offs & Defense Q&A
+
 - **Residual Access-Token Exposure Window:** When a session family is revoked (logout, password reset, or theft detection), an already-issued Access JWT remains cryptographically valid for up to **15 minutes** on endpoints that only check the JWT signature.
 - **Mitigation:** Sensitive state-changing operations (such as Phase 2 account sync, export, and deletion) verify user existence/password in PostgreSQL rather than trusting the JWT claim alone.
 
@@ -269,14 +297,18 @@ sequenceDiagram
 ## 6. JWT Signing: Symmetric (HS256) vs. Asymmetric (RS256 / ES256)
 
 ### 6.1 What It Is
+
 A JSON Web Token (JWT) consists of `Header.Payload.Signature`. The signature proves the token was not modified:
+
 - **Symmetric Signing (`HS256` — HMAC with SHA-256):** Uses a **single shared secret key** both to sign new tokens and to verify incoming tokens.
 - **Asymmetric Signing (`RS256` — RSA 2048+ or `ES256` — ECDSA P-256 with SHA-256):** Uses a **private key** (kept exclusively by the authentication issuer) to sign tokens, and a mathematical **public key** (shared freely via a JWKS endpoint) for other services to verify tokens.
 
 ### 6.2 Problem & Context in Sawt
+
 In Phase 1, `apps/api` is a single Spring Boot service that both issues and verifies JWTs. However, in Phase 3+, Sawt introduces a separate **Python Model Worker** (`apps/model-worker`) and potential downstream services that need to verify JWTs without being able to mint fake tokens.
 
 ### 6.3 Our Decision & Migration Path
+
 - **Current V1 Implementation (`HS256`):** `JwtService` currently signs and verifies JWTs using HMAC-SHA256 with a 256-bit secret injected via environment variable (`sawt.jwt.secret`).
 - **Planned Architecture Upgrade (`RS256` / `ES256` with `kid` Rotation — Tracked in [checklist.md](checklist.md)):**
   1. **Private Key Isolation:** Only `com.sawt.auth` holds the private key to mint JWTs.
@@ -300,20 +332,25 @@ flowchart LR
 ```
 
 ### 6.4 Trade-offs & Defense Q&A
-- **Defense Q&A — *"Does signing a JWT with RS256 hide its payload?"*** No! A signed JWT (JWS) is **integrity-protected, not encrypted**—anyone can Base64-decode the payload and read the claims. That is why Sawt puts only `sub` (user UUID), `email`, and timestamps in JWT claims, and never stores secrets, health records, or passwords inside a JWT.
+
+- **Defense Q&A — _"Does signing a JWT with RS256 hide its payload?"_** No! A signed JWT (JWS) is **integrity-protected, not encrypted**—anyone can Base64-decode the payload and read the claims. That is why Sawt puts only `sub` (user UUID), `email`, and timestamps in JWT claims, and never stores secrets, health records, or passwords inside a JWT.
 
 ---
 
 ## 7. Multi-Level Authorization & Onboarding State Machine
 
 ### 7.1 What It Is
-**Authentication (`AuthN`)** answers *"Who are you?"* (verified by JWT). **Authorization (`AuthZ`)** answers *"What are you allowed to read or mutate, and in what order?"* According to OWASP API Security Top 10, authorization must be enforced at three levels:
+
+**Authentication (`AuthN`)** answers _"Who are you?"_ (verified by JWT). **Authorization (`AuthZ`)** answers _"What are you allowed to read or mutate, and in what order?"_ According to OWASP API Security Top 10, authorization must be enforced at three levels:
+
 1. **Object-Level Authorization (BOLA / IDOR protection):** Preventing User A from accessing User B's rows by changing an ID in the URL or JSON body.
 2. **Property-Level Authorization (Mass Assignment protection):** Preventing a client from injecting internal fields like `emailVerified: true`, `role: "ADMIN"`, or `createdAt` in a JSON payload.
 3. **Function- & State-Level Authorization:** Enforcing business state machines and role checks on the server regardless of what screens the mobile UI hides.
 
 ### 7.2 Problem & Context in Sawt
+
 Sawt's wearable sEMG+IMU armband requires a strict 4-step hardware & safety setup before sign translation is reliable and safe:
+
 1. `CONNECTION` (Pair Bluetooth armband)
 2. `CALIBRATION` (Calibrate 8-channel sEMG baseline)
 3. `EMERGENCY_SETUP` (Configure distress SOS behavior)
@@ -322,6 +359,7 @@ Sawt's wearable sEMG+IMU armband requires a strict 4-step hardware & safety setu
 If the client could skip `CALIBRATION` or submit steps out of order, the translation model would receive uncalibrated sEMG noise.
 
 ### 7.3 Our Decision & Handling Techniques
+
 - **JWT-Derived Identity Scoping (Object-Level):** Endpoints under `/api/v1/me` and `/api/v1/users/me/*` never accept a `userId` in the path or request body; the controller extracts the authenticated `UUID userId` directly from `Jwt.getSubject()`.
 - **Dedicated Java `record` DTOs (Property-Level):** Controllers never bind request JSON to `@Entity` classes (`User`, `UserProfile`, `SetupProgress`). Narrow request records (`UpdateProfileRequest`, `OnboardingProfileRequest`, `UpdateSetupStatusRequest`) expose only user-editable fields with Jakarta Bean Validation (`@NotBlank`, `@Size`, `@Pattern`).
 - **Separate Language Triplet Storage:** Because Sawt bridges Deaf signers and hearing Arabic speakers, `user_profiles` stores three independent language settings rather than a single locale:
@@ -353,9 +391,11 @@ stateDiagram-v2
 ## 8. Mobile Credential Storage & Offline Session Handling
 
 ### 8.1 What It Is
+
 On Android, storing raw tokens in `SharedPreferences` or SQLite leaves them exposed if a device backup is extracted or root access is gained. **Android Keystore** provides hardware-backed (TEE / StrongBox) cryptographic keys that never leave the secure hardware module.
 
 ### 8.2 Our Decision & Handling Techniques
+
 - **Access Token in Volatile RAM:** Held only in process memory (`AuthState`). If the app is killed, a fresh access token is obtained on launch using the refresh token.
 - **Refresh Token Encrypted via Android Keystore:** Encrypted with an AES-256-GCM key held inside the Android Keystore before persisting to disk.
 - **Distinguishing Network Drop from Session Revocation:**
@@ -367,16 +407,21 @@ On Android, storing raw tokens in `SharedPreferences` or SQLite leaves them expo
 ## 9. Dual-Transaction Security Auditing, PII Masking & Retention
 
 ### 9.1 What It Is
+
 A **Security Audit Log** (`audit_log` table) is an immutable chronological trail of security-relevant events (signups, logins, failed logins, token rotations, reuse alerts, password resets, rate-limit hits).
+
 - **PII Masking:** Obscuring part of an identifier in diagnostic logs (`omar@example.com` → `o***@example.com`) so operators can debug delivery without exposing full personal data.
 - **Secret Redaction:** Replacing sensitive values (`password`, `token`, `secret`) with `[REDACTED]` before persisting metadata.
 
 ### 9.2 Problem & Context in Sawt
+
 Auditing faces a classic database transaction paradox:
+
 1. If a user **succeeds** in resetting their password, we want the `PASSWORD_RESET_COMPLETED` audit row to commit **if and only if** the password change commits (if the audit write fails, the password change must roll back — **fail-closed**).
 2. Conversely, if an attacker **fails** to log in or triggers a **rate-limit or token-reuse error**, the controller throws an exception that **rolls back** the request's transaction. If the audit insert used the same transaction, the rollback would erase the `LOGIN_FAILED` or `REFRESH_TOKEN_REUSE_DETECTED` audit record!
 
 ### 9.3 Our Decision & Handling Techniques
+
 1. **Dual-Transaction Strategy (`Propagation.REQUIRED` vs. `Propagation.REQUIRES_NEW`):**
    - **Success Events (`USER_REGISTERED`, `LOGIN_SUCCESS`, `PASSWORD_RESET_COMPLETED`, etc.):** Join the caller's transaction (`REQUIRED`). If `audit_log` persistence fails, the entire business operation rolls back (fail-closed).
    - **Failure / Attack Events (`LOGIN_FAILED`, `RATE_LIMIT_EXCEEDED`, `REFRESH_TOKEN_REUSE_DETECTED`):** Execute in a dedicated independent transaction (`@Transactional(propagation = Propagation.REQUIRES_NEW)`). Even when the outer request throws `401` or `429` and rolls back, the independent audit transaction commits durably.
@@ -406,6 +451,7 @@ flowchart TD
 ```
 
 ### 9.4 Alternatives Considered & Why Rejected
+
 - **Logging Only to stdout / Text Files instead of PostgreSQL:** Text logs are harder to query per user (`idx_audit_log_user_created`), cannot participate in ACID fail-closed transactions with business state, and cannot be included in Phase 2's per-user GDPR data export.
 - **Single Unbatched `DELETE FROM audit_log WHERE created_at < cutoff`:** On a table with millions of rows, a single massive `DELETE` holds long table/index locks and bloats PostgreSQL's Write-Ahead Log (WAL). Deleting in loops of 500 rows bounds lock duration to a few milliseconds per batch.
 
@@ -414,16 +460,20 @@ flowchart TD
 ## 10. Reliable Notification Delivery (Transactional Outbox + RabbitMQ)
 
 ### 10.1 What It Is
+
 When a business operation must both **update a database** (e.g., create user + verification token) and **send a message to an external system** (e.g., RabbitMQ or an SMTP email server), doing both directly in one request creates the **Dual-Write Problem**:
-- If you send the email *before* the DB commit and the DB commit fails, the user receives a broken verification link for an account that doesn't exist.
-- If you send the email *after* the DB commit and the SMTP/RabbitMQ broker is down (or the server crashes at that line), the user is registered in the DB but never receives their verification email.
+
+- If you send the email _before_ the DB commit and the DB commit fails, the user receives a broken verification link for an account that doesn't exist.
+- If you send the email _after_ the DB commit and the SMTP/RabbitMQ broker is down (or the server crashes at that line), the user is registered in the DB but never receives their verification email.
 
 The **Transactional Outbox Pattern** solves this by writing the outbound message as a row in an `event_outbox` table **inside the exact same PostgreSQL transaction** as the business change. A background **Relay** then polls `event_outbox`, publishes due events to the message broker, and marks them `SENT`.
 
 ### 10.2 Problem & Context in Sawt
+
 Email verification is mandatory before a password-registered Sawt user can log in. If signup succeeds in PostgreSQL but the verification email is lost due to a transient SMTP or broker glitch, the user is locked out of their new account. At the same time, slow SMTP handshakes (often 1–3 seconds) must never block the HTTP response thread of `/api/v1/auth/signup`.
 
 ### 10.3 Our Decision & Handling Techniques
+
 1. **In-Transaction Outbox Write (`BEFORE_COMMIT`):**
    - `AuthService` publishes a `NotificationRequested` Spring event.
    - `OutboxEventListener` (`@TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)`) serializes the event into `event_outbox` (`status = PENDING`, `attempts = 0`, `next_attempt_at = now()`) within the caller's PostgreSQL transaction.
@@ -476,11 +526,13 @@ sequenceDiagram
 ```
 
 ### 10.4 Alternatives Considered & Why Rejected
+
 - **Synchronous SMTP inside `@Transactional`:** Blocks HTTP worker threads for seconds, risks exhausting the database connection pool when the mail server is slow, and suffers from the dual-write inconsistency bug.
 - **`@Async` Fire-and-Forget Thread without Outbox:** If the JVM restarts or crashes while emails are queued in RAM, all pending verification and password-reset emails are permanently lost.
 - **Change Data Capture (Debezium + Kafka):** Operates on the PostgreSQL WAL without polling, but requires deploying Kafka + ZooKeeper/KRaft + Debezium Connect, which is heavy operational overkill when PostgreSQL `SKIP LOCKED` + RabbitMQ handles thousands of notifications per second cleanly.
 
 ### 10.5 Trade-offs & Defense Q&A
+
 - **At-Least-Once vs. Exactly-Once Delivery:** Exactly-once email delivery is impossible across an external SMTP server because SMTP does not support distributed two-phase commit (`2PC`). Our combination of Publisher Confirms + `eventId` consumer deduplication eliminates 99.9%+ of duplicates, and in the rare case of a consumer restart right after SMTP send, receiving two identical verification emails is safe because the latest token remains valid.
 
 ---
