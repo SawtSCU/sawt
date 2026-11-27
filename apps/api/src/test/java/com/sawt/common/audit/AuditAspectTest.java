@@ -146,23 +146,33 @@ class AuditAspectTest {
     @TestConfiguration
     static class Config {
         @Bean
-        SampleAuditedService sampleAuditedService(JdbcTemplate jdbcTemplate) {
-            return new SampleAuditedService(jdbcTemplate);
+        SampleInnerService sampleInnerService() {
+            return new SampleInnerService();
+        }
+
+        @Bean
+        SampleAuditedService sampleAuditedService(JdbcTemplate jdbcTemplate, SampleInnerService innerService) {
+            return new SampleAuditedService(jdbcTemplate, innerService);
+        }
+    }
+
+    static class SampleInnerService {
+        @Transactional
+        @Audited(AuditEventType.EMAIL_VERIFIED)
+        void innerAction(UUID innerId) {
+            AuditContext.userId(innerId);
+            AuditContext.meta("scope", "inner");
         }
     }
 
     static class SampleAuditedService {
 
         private final JdbcTemplate jdbcTemplate;
-        private SampleAuditedService self;
+        private final SampleInnerService innerService;
 
-        SampleAuditedService(JdbcTemplate jdbcTemplate) {
+        SampleAuditedService(JdbcTemplate jdbcTemplate, SampleInnerService innerService) {
             this.jdbcTemplate = jdbcTemplate;
-        }
-
-        @Autowired
-        void setSelf(SampleAuditedService self) {
-            this.self = self;
+            this.innerService = innerService;
         }
 
         @Transactional
@@ -215,14 +225,7 @@ class AuditAspectTest {
         void outerAction(UUID outerId, UUID innerId) {
             AuditContext.userId(outerId);
             AuditContext.meta("scope", "outer");
-            self.innerAction(innerId);
-        }
-
-        @Transactional
-        @Audited(AuditEventType.EMAIL_VERIFIED)
-        void innerAction(UUID innerId) {
-            AuditContext.userId(innerId);
-            AuditContext.meta("scope", "inner");
+            innerService.innerAction(innerId);
         }
     }
 }
