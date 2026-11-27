@@ -1,0 +1,228 @@
+package com.sawt.common.audit;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@SpringBootTest
+class AuditAspectTest {
+
+    @Autowired
+    private SampleAuditedService sampleService;
+
+    @Autowired
+    private AuditService auditService;
+
+    @Autowired
+    private AuditLogRepository auditLogRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @BeforeEach
+    void setUp() {
+        auditLogRepository.deleteAll();
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void logsDeclarativelyUsingSpelUserIdAndMetadata() {
+        UUID userId = UUID.randomUUID();
+        sampleService.declarativeLogout(userId, true);
+
+        List<AuditService.AuditEntryView> entries = auditService.findByEventType(AuditEventType.LOGOUT);
+        assertThat(entries).hasSize(1);
+        assertThat(entries.getFirst().userId()).isEqualTo(userId);
+        assertThat(entries.getFirst().metadata()).containsEntry("allDevices", true);
+    }
+
+    @Test
+    void fallsBackToAuthenticatedJwtSubjectWhenNoUserIdSpecified() {
+        UUID jwtUserId = UUID.randomUUID();
+        Jwt jwt = Jwt.withTokenValue("test-token")
+                .header("alg", "HS256")
+                .subject(jwtUserId.toString())
+                .issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(60))
+                .build();
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
+
+        sampleService.authenticatedAction();
+
+        List<AuditService.AuditEntryView> entries = auditService.findByEventType(AuditEventType.EMAIL_VERIFIED);
+        assertThat(entries).hasSize(1);
+        assertThat(entries.getFirst().userId()).isEqualTo(jwtUserId);
+    }
+
+    @Test
+    void conditionalAuditingSkipsUnlessMarkRecordedCalled() {
+        UUID userId = UUID.randomUUID();
+
+        sampleService.conditionalAction(userId, false);
+        assertThat(auditService.findByEventType(AuditEventType.PASSWORD_RESET_REQUESTED)).isEmpty();
+
+        sampleService.conditionalAction(userId, true);
+        List<AuditService.AuditEntryView> entries = auditService.findByEventType(AuditEventType.PASSWORD_RESET_REQUESTED);
+        assertThat(entries).hasSize(1);
+        assertThat(entries.getFirst().userId()).isEqualTo(userId);
+    }
+
+    @Test
+    void rollsBackBusinessWriteWhenAuditFailsInsideTransaction() {
+        UUID userId = UUID.randomUUID();
+        String email = "failclosed-" + userId + "@example.com";
+
+        assertThatThrownBy(() -> sampleService.failClosedAction(userId, email))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        Integer userCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM users WHERE id = ?",
+                Integer.class,
+                userId
+        );
+        assertThat(userCount).isZero();
+    }
+
+    @Test
+    void failureAuditSurvivesBusinessRollbackViaRequiresNew() {
+        UUID userId = UUID.randomUUID();
+        String email = "failsurvive-" + userId + "@example.com";
+
+        assertThatThrownBy(() -> sampleService.failingAction(userId, email))
+                .isInstanceOf(IllegalStateException.class);
+
+        Integer userCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM users WHERE id = ?",
+                Integer.class,
+                userId
+        );
+        assertThat(userCount).isZero();
+
+        List<AuditService.AuditEntryView> failed = auditService.findByEventType(AuditEventType.LOGIN_FAILED);
+        assertThat(failed).hasSize(1);
+        assertThat(failed.getFirst().metadata()).containsEntry("reason", "TEST_BOOM");
+    }
+
+    @Test
+    void nestedAuditedScopesRemainIsolated() {
+        UUID outerId = UUID.randomUUID();
+        UUID innerId = UUID.randomUUID();
+
+        sampleService.outerAction(outerId, innerId);
+
+        List<AuditService.AuditEntryView> outerEntries = auditService.findByEventType(AuditEventType.SIGNUP);
+        List<AuditService.AuditEntryView> innerEntries = auditService.findByEventType(AuditEventType.EMAIL_VERIFIED);
+
+        assertThat(outerEntries).hasSize(1);
+        assertThat(outerEntries.getFirst().userId()).isEqualTo(outerId);
+        assertThat(outerEntries.getFirst().metadata()).isEqualTo(Map.of("scope", "outer"));
+
+        assertThat(innerEntries).hasSize(1);
+        assertThat(innerEntries.getFirst().userId()).isEqualTo(innerId);
+        assertThat(innerEntries.getFirst().metadata()).isEqualTo(Map.of("scope", "inner"));
+    }
+
+    @TestConfiguration
+    static class Config {
+        @Bean
+        SampleAuditedService sampleAuditedService(JdbcTemplate jdbcTemplate) {
+            return new SampleAuditedService(jdbcTemplate);
+        }
+    }
+
+    static class SampleAuditedService {
+
+        private final JdbcTemplate jdbcTemplate;
+        private SampleAuditedService self;
+
+        SampleAuditedService(JdbcTemplate jdbcTemplate) {
+            this.jdbcTemplate = jdbcTemplate;
+        }
+
+        @Autowired
+        void setSelf(SampleAuditedService self) {
+            this.self = self;
+        }
+
+        @Transactional
+        @Audited(
+                value = AuditEventType.LOGOUT,
+                userId = "#uid",
+                metadata = "allDevices=#all"
+        )
+        void declarativeLogout(UUID uid, boolean all) {
+        }
+
+        @Transactional
+        @Audited(AuditEventType.EMAIL_VERIFIED)
+        void authenticatedAction() {
+        }
+
+        @Transactional
+        @Audited(value = AuditEventType.PASSWORD_RESET_REQUESTED, conditional = true)
+        void conditionalAction(UUID uid, boolean shouldRecord) {
+            if (shouldRecord) {
+                AuditContext.userId(uid);
+                AuditContext.markRecorded();
+            }
+        }
+
+        @Transactional
+        @Audited(AuditEventType.NONE)
+        void failClosedAction(UUID userId, String email) {
+            jdbcTemplate.update(
+                    "INSERT INTO users (id, email, email_verified) VALUES (?, ?, false)",
+                    userId,
+                    email
+            );
+        }
+
+        @Transactional
+        @Audited(value = AuditEventType.LOGIN_SUCCESS, onFailure = AuditEventType.LOGIN_FAILED)
+        void failingAction(UUID userId, String email) {
+            jdbcTemplate.update(
+                    "INSERT INTO users (id, email, email_verified) VALUES (?, ?, false)",
+                    userId,
+                    email
+            );
+            AuditContext.meta("reason", "TEST_BOOM");
+            throw new IllegalStateException("boom");
+        }
+
+        @Transactional
+        @Audited(AuditEventType.SIGNUP)
+        void outerAction(UUID outerId, UUID innerId) {
+            AuditContext.userId(outerId);
+            AuditContext.meta("scope", "outer");
+            self.innerAction(innerId);
+        }
+
+        @Transactional
+        @Audited(AuditEventType.EMAIL_VERIFIED)
+        void innerAction(UUID innerId) {
+            AuditContext.userId(innerId);
+            AuditContext.meta("scope", "inner");
+        }
+    }
+}

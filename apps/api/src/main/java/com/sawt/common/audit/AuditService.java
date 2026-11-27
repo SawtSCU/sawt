@@ -23,7 +23,9 @@ import java.util.regex.Pattern;
 @Service
 public class AuditService {
 
-    private static final Pattern SENSITIVE_KEY = Pattern.compile("(?i).*(password|token|secret).*");
+    private static final Pattern SENSITIVE_KEY = Pattern.compile(
+            "(?i).*(password|token|secret|authorization|cookie|credential|otp|api[_-]?key|hash).*"
+    );
     private static final Map<String, Object> UNSERIALIZABLE_FALLBACK = Map.of("_error", "metadata_unserializable");
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
@@ -93,8 +95,12 @@ public class AuditService {
     }
 
     private void persist(AuditEventType eventType, UUID userId, Map<String, Object> metadata) {
+        if (eventType == null || eventType == AuditEventType.NONE) {
+            throw new IllegalArgumentException("AuditEventType must be a concrete event type.");
+        }
         RequestContextProvider.RequestMetadata ctx = requestContextProvider.current();
-        Map<String, Object> sanitizedMetadata = normalizeMetadata(redact(metadata));
+        Map<String, Object> normalized = normalizeMetadata(metadata);
+        Map<String, Object> sanitizedMetadata = normalized == null ? null : redactMap(normalized);
 
         auditLogRepository.save(new AuditLog(
                 userId,
@@ -105,20 +111,27 @@ public class AuditService {
         ));
     }
 
-    private static Map<String, Object> redact(Map<String, Object> metadata) {
-        if (metadata == null || metadata.isEmpty()) {
-            return Map.of();
-        }
+    private static Map<String, Object> redactMap(Map<?, ?> metadata) {
         Map<String, Object> sanitized = new LinkedHashMap<>();
-        for (Map.Entry<String, Object> entry : metadata.entrySet()) {
-            String key = entry.getKey();
+        for (Map.Entry<?, ?> entry : metadata.entrySet()) {
+            String key = entry.getKey() == null ? null : String.valueOf(entry.getKey());
             if (key != null && SENSITIVE_KEY.matcher(key).matches()) {
                 sanitized.put(key, "[REDACTED]");
             } else {
-                sanitized.put(key, entry.getValue());
+                sanitized.put(key, redactValue(entry.getValue()));
             }
         }
         return sanitized;
+    }
+
+    private static Object redactValue(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            return redactMap(map);
+        }
+        if (value instanceof List<?> list) {
+            return list.stream().map(AuditService::redactValue).toList();
+        }
+        return value;
     }
 
     private Map<String, Object> normalizeMetadata(Map<String, Object> metadata) {

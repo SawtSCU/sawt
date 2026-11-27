@@ -356,10 +356,11 @@ Use structured logs, monitoring, and alerts. Prometheus and Grafana can support 
 
 | Decision | Choice | Rationale |
 | --- | --- | --- |
+| Declarative AOP auditing | Service methods use `@Audited` + `AuditAspect` + thread-local `AuditContext`, with `@EnableTransactionManagement(order = LOWEST_PRECEDENCE - 10)` so `AuditAspect` (`LOWEST_PRECEDENCE`) runs **inside** `@Transactional`. | Centralizes audit cross-cutting concerns while keeping fail-closed transaction semantics; `AuditService` remains available for non-AOP boundaries like `RateLimitFilter`. |
 | Failure policy for auth events | **Fail-closed.** The audit row is written in the same transaction as the action (`AuditService.log`). | A signup, login, or reset must never succeed without an audit record. The cost is that an audit or database failure can block the action. |
 | `LOGIN_FAILED`, `RATE_LIMIT_EXCEEDED` | Written in their own transaction (`AuditService.logIndependent`, `REQUIRES_NEW`). | These rows must survive a rollback of the surrounding request. They no longer depend on `noRollbackFor`. |
 | Metadata serialization errors | Never throw. Fall back to `{"_error":"metadata_unserializable"}`. | A bad metadata map must not break the business action. |
-| Metadata redaction | Keys matching `password`, `token`, or `secret` (case-insensitive) are replaced with `"[REDACTED]"` before persisting. | Enforced in `AuditService` instead of by a Javadoc convention. |
+| Metadata redaction | Metadata is normalized first and recursively redacted across nested maps/lists for keys matching `password`, `token`, `secret`, `authorization`, `cookie`, `credential`, `otp`, `api[_-]?key`, or `hash` (case-insensitive) with `"[REDACTED]"`. | Enforced centrally in `AuditService` across arbitrary nested structures. |
 | Client context | `RequestContextProvider` captures `User-Agent` (capped at 512 chars) and client IP; `X-Forwarded-For` is trusted only when `sawt.audit.trust-forwarded-for=true`. | Prevents spoofing of the audit trail and bounds header length. |
 | Retention | `AuditRetentionJob` runs daily (`0 30 3 * * *`) in batches of 500 to purge rows older than **90 days** (`sawt.audit.retention-days`). | Bounded table growth without long-running delete locks. |
 | `clearAll()` | Moved to a test-only helper (`AuditTestSupport`). | Keeps destructive operations out of production code. |

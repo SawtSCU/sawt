@@ -1,7 +1,8 @@
 package com.sawt.auth;
 
+import com.sawt.common.audit.AuditContext;
 import com.sawt.common.audit.AuditEventType;
-import com.sawt.common.audit.AuditService;
+import com.sawt.common.audit.Audited;
 import com.sawt.common.exception.ApiException;
 import com.sawt.common.security.TokenHashUtils;
 import com.sawt.user.UserService;
@@ -10,7 +11,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -25,16 +25,13 @@ public class TokenService {
 
     private final RefreshTokenRepository refreshTokenRepository;
     private final UserService userService;
-    private final AuditService auditService;
 
     TokenService(
             RefreshTokenRepository refreshTokenRepository,
-            UserService userService,
-            AuditService auditService
+            UserService userService
     ) {
         this.refreshTokenRepository = refreshTokenRepository;
         this.userService = userService;
-        this.auditService = auditService;
     }
 
     public record IssuedRefreshToken(
@@ -73,21 +70,26 @@ public class TokenService {
      * entries commit even when {@code REFRESH_TOKEN_REUSED} is thrown.
      */
     @Transactional(noRollbackFor = ApiException.class)
+    @Audited(
+            value = AuditEventType.TOKEN_ROTATED,
+            onFailure = AuditEventType.TOKEN_REUSE_DETECTED,
+            independentOnFailure = false
+    )
     public IssuedRefreshToken rotate(String rawRefreshToken, UUID clientDeviceId) {
         String tokenHash = TokenHashUtils.sha256Hex(rawRefreshToken);
         Instant now = Instant.now();
 
         RefreshToken current = refreshTokenRepository.findByTokenHashForUpdate(tokenHash)
-                .orElseThrow(TokenService::invalidRefreshToken);
+                .orElseThrow(() -> {
+                    AuditContext.skip();
+                    return invalidRefreshToken();
+                });
 
         // 1. Reuse detection (zero grace window): if already revoked/rotated, nuke the entire family
         if (current.isRevoked()) {
             refreshTokenRepository.revokeFamily(current.getFamilyId(), now);
-            auditService.log(
-                    AuditEventType.TOKEN_REUSE_DETECTED,
-                    current.getUserId(),
-                    Map.of("familyId", current.getFamilyId().toString())
-            );
+            AuditContext.userId(current.getUserId());
+            AuditContext.meta("familyId", current.getFamilyId().toString());
             throw new ApiException(
                     HttpStatus.UNAUTHORIZED,
                     "REFRESH_TOKEN_REUSED",
@@ -98,13 +100,18 @@ public class TokenService {
         // 2. Expiry check
         if (current.isExpired(now)) {
             current.revoke(now);
+            AuditContext.skip();
             throw invalidRefreshToken();
         }
 
         // 3. Verify the token is presented by the same physical device it was issued to
         UUID expectedInternalDeviceId = userService.findInternalDeviceId(current.getUserId(), clientDeviceId)
-                .orElseThrow(TokenService::invalidRefreshToken);
+                .orElseThrow(() -> {
+                    AuditContext.skip();
+                    return invalidRefreshToken();
+                });
         if (!current.getDeviceId().equals(expectedInternalDeviceId)) {
+            AuditContext.skip();
             throw invalidRefreshToken();
         }
 
@@ -127,11 +134,8 @@ public class TokenService {
         current.markRotated(newTokenId, now);
         refreshTokenRepository.saveAndFlush(current);
 
-        auditService.log(
-                AuditEventType.TOKEN_ROTATED,
-                current.getUserId(),
-                Map.of("familyId", current.getFamilyId().toString())
-        );
+        AuditContext.userId(current.getUserId());
+        AuditContext.meta("familyId", current.getFamilyId().toString());
 
         return new IssuedRefreshToken(newRawToken, REFRESH_TOKEN_TTL_SECONDS, current.getUserId());
     }

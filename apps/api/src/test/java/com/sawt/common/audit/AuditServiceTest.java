@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 class AuditServiceTest {
@@ -44,7 +45,15 @@ class AuditServiceTest {
                 "reason", "BAD_PASSWORD",
                 "password", "plain-secret",
                 "refreshToken", "rt-123",
-                "apiSecret", "sec-456"
+                "apiSecret", "sec-456",
+                "nested", Map.of(
+                        "authorization", "Bearer abc",
+                        "apiKey", "key-789",
+                        "safe", "ok"
+                ),
+                "items", List.of(
+                        Map.of("otp", "123456", "cookie", "sid=xyz", "credential", "cred", "passwordHash", "h1")
+                )
         ));
 
         List<AuditService.AuditEntryView> entries = auditService.findByEventType(AuditEventType.LOGIN_FAILED);
@@ -55,7 +64,24 @@ class AuditServiceTest {
                 .containsEntry("password", "[REDACTED]")
                 .containsEntry("refreshToken", "[REDACTED]")
                 .containsEntry("apiSecret", "[REDACTED]");
-        assertThat(meta.values()).doesNotContain("plain-secret", "rt-123", "sec-456");
+        assertThat(meta.get("nested")).isEqualTo(Map.of(
+                "authorization", "[REDACTED]",
+                "apiKey", "[REDACTED]",
+                "safe", "ok"
+        ));
+        assertThat(meta.get("items")).isEqualTo(List.of(Map.of(
+                "otp", "[REDACTED]",
+                "cookie", "[REDACTED]",
+                "credential", "[REDACTED]",
+                "passwordHash", "[REDACTED]"
+        )));
+        assertThat(meta.toString()).doesNotContain("plain-secret", "rt-123", "sec-456", "Bearer abc", "key-789", "123456", "sid=xyz");
+    }
+
+    @Test
+    void rejectsNoneSentinelEventType() {
+        assertThatThrownBy(() -> auditService.log(AuditEventType.NONE, null))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

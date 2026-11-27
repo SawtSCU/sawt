@@ -10,5 +10,7 @@ public enum AuditEventType {
     LOGOUT,
     PASSWORD_RESET_REQUESTED,
     PASSWORD_RESET_COMPLETED,
-    RATE_LIMIT_EXCEEDED
+    RATE_LIMIT_EXCEEDED,
+    /** Sentinel default for optional annotation attributes; never persisted. */
+    NONE
 }

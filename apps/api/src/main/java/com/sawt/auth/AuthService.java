@@ -13,8 +13,9 @@ import com.sawt.auth.dto.ResetPasswordRequest;
 import com.sawt.auth.dto.SignupRequest;
 import com.sawt.auth.dto.SignupResponse;
 import com.sawt.auth.dto.VerifyEmailRequest;
+import com.sawt.common.audit.AuditContext;
 import com.sawt.common.audit.AuditEventType;
-import com.sawt.common.audit.AuditService;
+import com.sawt.common.audit.Audited;
 import com.sawt.common.exception.ApiException;
 import com.sawt.common.exception.ValidationErrorDetail;
 import com.sawt.common.notification.NotificationRequested;
@@ -54,7 +55,6 @@ public class AuthService {
     private final TokenService tokenService;
     private final OneTimeTokenService oneTimeTokenService;
     private final ApplicationEventPublisher eventPublisher;
-    private final AuditService auditService;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final JwtProperties jwtProperties;
@@ -64,7 +64,6 @@ public class AuthService {
             TokenService tokenService,
             OneTimeTokenService oneTimeTokenService,
             ApplicationEventPublisher eventPublisher,
-            AuditService auditService,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             JwtProperties jwtProperties
@@ -73,7 +72,6 @@ public class AuthService {
         this.tokenService = tokenService;
         this.oneTimeTokenService = oneTimeTokenService;
         this.eventPublisher = eventPublisher;
-        this.auditService = auditService;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.jwtProperties = jwtProperties;
@@ -84,6 +82,7 @@ public class AuthService {
      * Always returns an identical generic response to prevent account enumeration.
      */
     @Transactional
+    @Audited(value = AuditEventType.SIGNUP, conditional = true)
     public SignupResponse signup(SignupRequest request) {
         if (!request.password().equals(request.passwordConfirm())) {
             throw new ApiException(
@@ -116,7 +115,8 @@ public class AuthService {
                     "ar",
                     Map.of("token", rawToken)
             ));
-            auditService.log(AuditEventType.SIGNUP, userId);
+            AuditContext.userId(userId);
+            AuditContext.markRecorded();
         });
 
         return new SignupResponse(
@@ -129,10 +129,11 @@ public class AuthService {
      * Verifies a user's email address by consuming a valid {@code EMAIL_VERIFICATION} token.
      */
     @Transactional
+    @Audited(AuditEventType.EMAIL_VERIFIED)
     public MessageResponse verifyEmail(VerifyEmailRequest request) {
         UUID userId = oneTimeTokenService.consumeToken(request.token(), OneTimeToken.TYPE_EMAIL_VERIFICATION);
         userService.markEmailVerified(userId);
-        auditService.log(AuditEventType.EMAIL_VERIFIED, userId);
+        AuditContext.userId(userId);
         return new MessageResponse("Email verified successfully.");
     }
 
@@ -160,24 +161,30 @@ public class AuthService {
     /**
      * Authenticates a verified user via Argon2id, registers/updates their device record,
      * and issues an access JWT plus a new refresh-token family.
-     * Uses {@code noRollbackFor = ApiException.class} so failed login audit logs commit.
      */
-    @Transactional(noRollbackFor = ApiException.class)
+    @Transactional
+    @Audited(
+            value = AuditEventType.LOGIN_SUCCESS,
+            onFailure = AuditEventType.LOGIN_FAILED,
+            metadata = "deviceId=#request.device().deviceId().toString()"
+    )
     public AuthSuccessResponse login(LoginRequest request) {
         UserCredentialsView credentials = userService.findCredentialsByEmail(request.email())
                 .orElseThrow(() -> {
-                    auditService.logIndependent(AuditEventType.LOGIN_FAILED, null, Map.of("reason", "USER_NOT_FOUND"));
+                    AuditContext.meta("reason", "USER_NOT_FOUND");
                     return invalidCredentials();
                 });
 
         if (credentials.passwordHash() == null
                 || !passwordEncoder.matches(request.password(), credentials.passwordHash())) {
-            auditService.logIndependent(AuditEventType.LOGIN_FAILED, credentials.userId(), Map.of("reason", "BAD_PASSWORD"));
+            AuditContext.userId(credentials.userId());
+            AuditContext.meta("reason", "BAD_PASSWORD");
             throw invalidCredentials();
         }
 
         if (!credentials.emailVerified()) {
-            auditService.logIndependent(AuditEventType.LOGIN_FAILED, credentials.userId(), Map.of("reason", "EMAIL_NOT_VERIFIED"));
+            AuditContext.userId(credentials.userId());
+            AuditContext.meta("reason", "EMAIL_NOT_VERIFIED");
             throw new ApiException(
                     HttpStatus.FORBIDDEN,
                     "EMAIL_NOT_VERIFIED",
@@ -201,11 +208,7 @@ public class AuthService {
                 tokenService.issueNewFamily(credentials.userId(), internalDeviceId);
         UserSummaryDto userSummary = userService.getUserSummary(credentials.userId());
 
-        auditService.log(
-                AuditEventType.LOGIN_SUCCESS,
-                credentials.userId(),
-                Map.of("deviceId", deviceDto.deviceId().toString())
-        );
+        AuditContext.userId(credentials.userId());
 
         return new AuthSuccessResponse(
                 new AuthSuccessResponse.AuthData(
@@ -242,16 +245,16 @@ public class AuthService {
      * Revokes the current session's refresh token or all device sessions for the user.
      */
     @Transactional
+    @Audited(
+            value = AuditEventType.LOGOUT,
+            userId = "#authenticatedUserId",
+            metadata = "allDevices=#request.isAllDevices()"
+    )
     public MessageResponse logout(UUID authenticatedUserId, LogoutRequest request) {
         tokenService.revokeOnLogout(
                 authenticatedUserId,
                 request.refreshToken(),
                 request.isAllDevices()
-        );
-        auditService.log(
-                AuditEventType.LOGOUT,
-                authenticatedUserId,
-                Map.of("allDevices", request.isAllDevices())
         );
         return new MessageResponse("Logged out.");
     }
@@ -261,6 +264,7 @@ public class AuthService {
      * anti-enumeration response regardless of whether an account was found.
      */
     @Transactional
+    @Audited(value = AuditEventType.PASSWORD_RESET_REQUESTED, conditional = true)
     public MessageResponse forgotPassword(ForgotPasswordRequest request) {
         String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
         userService.findCredentialsByEmail(normalizedEmail).ifPresent(creds -> {
@@ -271,7 +275,8 @@ public class AuthService {
                     "ar",
                     Map.of("token", rawToken)
             ));
-            auditService.log(AuditEventType.PASSWORD_RESET_REQUESTED, creds.userId());
+            AuditContext.userId(creds.userId());
+            AuditContext.markRecorded();
         });
         return new MessageResponse(FORGOT_PASSWORD_MESSAGE);
     }
@@ -281,6 +286,7 @@ public class AuthService {
      * and revokes all active refresh-token sessions for the user.
      */
     @Transactional
+    @Audited(AuditEventType.PASSWORD_RESET_COMPLETED)
     public MessageResponse resetPassword(ResetPasswordRequest request) {
         if (!request.password().equals(request.passwordConfirm())) {
             throw new ApiException(
@@ -301,7 +307,7 @@ public class AuthService {
 
         // Security best practice: revoke all sessions on password reset
         tokenService.revokeOnLogout(userId, null, true);
-        auditService.log(AuditEventType.PASSWORD_RESET_COMPLETED, userId);
+        AuditContext.userId(userId);
 
         return new MessageResponse("Password reset successfully.");
     }
