@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sawt-ble-collector"
+version = "0.1.0"
+description = "PC BLE data collector for the Sawt XIAO-IMU prototype armband firmware"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "bleak>=0.22.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+sawt-ble-collector = "sawt_ble_collector.cli:main"
+sawt-ble-collector-gui = "sawt_ble_collector.gui:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
