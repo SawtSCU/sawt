@@ -22,8 +22,11 @@ from sawt_ble_collector.protocol import (
     FIRMWARE_REVISION_CHAR_UUID,
     ImuSample,
     PacketDecodeError,
+    SEMG_BT11_FRAME_SIZE_BYTES,
+    SemgBt11Frame,
     SemgSample,
     decode_imu_packet,
+    decode_semg_bt11_frame,
     decode_semg_payload,
 )
 from sawt_ble_collector.storage import (
@@ -545,8 +548,13 @@ async def collect_dual_from_clients(
     def _on_semg(_sender: Any, data: bytearray) -> None:
         receive_utc = utc_now_iso()
         receive_monotonic_ns = time.monotonic_ns()
+        frame: SemgBt11Frame | None = None
         try:
-            samples = decode_semg_payload(data)
+            if len(data) == SEMG_BT11_FRAME_SIZE_BYTES:
+                frame = decode_semg_bt11_frame(data)
+                samples = list(frame.samples)
+            else:
+                samples = decode_semg_payload(data)
         except PacketDecodeError as exc:
             writer.record_semg_malformed_packet()
             logger.warning("Dropping malformed sEMG packet: %s", exc)
@@ -555,11 +563,22 @@ async def collect_dual_from_clients(
             return
 
         for sample in samples:
-            writer.write_semg_sample(
-                sample,
-                host_receive_utc=receive_utc,
-                host_receive_monotonic_ns=receive_monotonic_ns,
-            )
+            if frame is not None:
+                writer.write_semg_sample(
+                    sample,
+                    host_receive_utc=receive_utc,
+                    host_receive_monotonic_ns=receive_monotonic_ns,
+                    device_timestamp_ms=frame.timestamp_ms,
+                    accel_xyz=frame.accel_xyz,
+                    gyro_xyz=frame.gyro_xyz,
+                    angles_pry=frame.angles_pry,
+                )
+            else:
+                writer.write_semg_sample(
+                    sample,
+                    host_receive_utc=receive_utc,
+                    host_receive_monotonic_ns=receive_monotonic_ns,
+                )
         if on_semg_sample is not None and samples:
             on_semg_sample(samples[-1], receive_utc, receive_monotonic_ns)
 

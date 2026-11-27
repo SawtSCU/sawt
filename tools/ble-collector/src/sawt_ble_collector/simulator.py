@@ -21,10 +21,13 @@ from sawt_ble_collector.protocol import (
     DEFAULT_SERVICE_UUID,
     FIRMWARE_REVISION_CHAR_UUID,
     ImuSample,
-    SEMG_BT11_HEADER_PREFIX,
+    SEMG_BT11_PAYLOAD_LENGTH,
     SEMG_BT11_SAMPLES_PER_FRAME,
     SEMG_CHANNEL_COUNT,
+    SemgBt11Frame,
+    SemgSample,
     encode_imu_packet,
+    encode_semg_bt11_frame,
 )
 
 SIMULATED_DEVICE_NAME = "XIAO-IMU"
@@ -259,24 +262,26 @@ class SimulatedXiaoImuGattServer:
 
 
 def synthesize_semg_pro_packet(tick: int) -> bytes:
-    """Generate a synthetic 98-byte BT-11(BLE) FFE2 frame matching observed hex."""
-    counter = (tick * 20) & 0xFFFF
-    meta = bytes.fromhex("6F797F7F7FCD470A")
-    rows = bytearray()
+    """Generate a synthetic 98-byte BT-11(BLE) FFE2 frame matching Pages 9-10 HEX protocol."""
+    timestamp_ms = (tick * 20) & 0xFFFFFFFF
+    samples: list[SemgSample] = []
     for sample_idx in range(SEMG_BT11_SAMPLES_PER_FRAME):
         phase = (tick * SEMG_BT11_SAMPLES_PER_FRAME + sample_idx) * 0.12
-        for ch in range(SEMG_CHANNEL_COUNT):
-            val = int(round(125 + 18 * math.sin(phase * (1.0 + 0.12 * ch) + ch)))
-            rows.append(max(0, min(255, val)))
-    checksum = sum(rows) & 0xFF
-    return (
-        SEMG_BT11_HEADER_PREFIX
-        + b"\x02\x55"
-        + counter.to_bytes(2, "little")
-        + meta
-        + bytes(rows)
-        + bytes((checksum, 0x55))
+        channels = tuple(
+            max(0, min(255, int(round(125 + 18 * math.sin(phase * (1.0 + 0.12 * ch) + ch)))))
+            for ch in range(SEMG_CHANNEL_COUNT)
+        )
+        samples.append(SemgSample(channels=channels))  # type: ignore[arg-type]
+    frame = SemgBt11Frame(
+        length=SEMG_BT11_PAYLOAD_LENGTH,
+        timestamp_ms=timestamp_ms,
+        accel_xyz=(0x01, 0x6F, 0x79),
+        gyro_xyz=(0x7F, 0x7F, 0x7F),
+        angles_pry=(0xCD, 0x47, 0x0A),
+        samples=tuple(samples),
+        battery_level=82,
     )
+    return encode_semg_bt11_frame(frame)
 
 
 class SimulatedSemgProGattServer(SimulatedXiaoImuGattServer):

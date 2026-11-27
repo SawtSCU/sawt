@@ -11,13 +11,16 @@ from sawt_ble_collector.protocol import (
     ImuSample,
     PacketDecodeError,
     SEMG_BT11_FRAME_SIZE_BYTES,
+    SEMG_BT11_PAYLOAD_LENGTH,
     SEMG_PACKET_SIZE_BYTES,
+    SemgBt11Frame,
     SemgSample,
     decode_imu_packet,
     decode_semg_bt11_frame,
     decode_semg_packet,
     decode_semg_payload,
     encode_imu_packet,
+    encode_semg_bt11_frame,
     encode_semg_packet,
 )
 
@@ -117,17 +120,53 @@ def test_decode_bt11_98_byte_frame_from_captured_hex() -> None:
         "5255"
     )
     assert len(raw) == SEMG_BT11_FRAME_SIZE_BYTES
-    counter, meta, samples = decode_semg_bt11_frame(raw)
-    assert counter == 440
-    assert meta == bytes.fromhex("6F797F7F7FCD470A")
-    assert len(samples) == 10
-    assert samples[0].channels == (0x78, 0x79, 0x7D, 0x79, 0x7D, 0x79, 0x7B, 0x79)
-    assert samples[-1].channels == (0x79, 0x7A, 0x7D, 0x7A, 0x7D, 0x76, 0x7A, 0x79)
-    assert decode_semg_payload(raw) == samples
+    frame = decode_semg_bt11_frame(raw)
+    assert frame.length == SEMG_BT11_PAYLOAD_LENGTH
+    assert frame.timestamp_ms == 0x000255B8  # 153016 ms
+    assert frame.accel_xyz == (0x01, 0x6F, 0x79)
+    assert frame.gyro_xyz == (0x7F, 0x7F, 0x7F)
+    assert frame.angles_pry == (0xCD, 0x47, 0x0A)
+    assert frame.battery_level == 0x52  # 82%
+    assert len(frame.samples) == 10
+    assert frame.samples[0].channels == (0x78, 0x79, 0x7D, 0x79, 0x7D, 0x79, 0x7B, 0x79)
+    # Channel 5 crosses 0x7F -> 0x81 -> 0x84 -> 0x86 smoothly, confirming unsigned uint8
+    assert [s.channels[5] for s in frame.samples[:6]] == [121, 124, 127, 129, 132, 134]
+    assert frame.samples[-1].channels == (0x79, 0x7A, 0x7D, 0x7A, 0x7D, 0x76, 0x7A, 0x79)
+    assert decode_semg_payload(raw) == list(frame.samples)
+    assert encode_semg_bt11_frame(frame) == raw
 
-    # Also accept frames where bytes [4:6] vary (e.g. 01 2A observed on live BT-11)
-    alt_header = bytearray(raw)
-    alt_header[4:6] = b"\x01\x2a"
-    counter2, _, samples2 = decode_semg_bt11_frame(bytes(alt_header))
-    assert counter2 == 440
-    assert samples2 == samples
+    # Accept timestamps whose high byte (raw[3]) is non-zero (> 16.7M ms)
+    high_ts = bytearray(raw)
+    high_ts[3:7] = bytes.fromhex("010255B8")
+    frame2 = decode_semg_bt11_frame(bytes(high_ts))
+    assert frame2.timestamp_ms == 0x010255B8
+    assert frame2.samples == frame.samples
+
+
+def test_decode_bt11_rejects_invalid_header_length_and_end_frame() -> None:
+    valid = encode_semg_bt11_frame(
+        SemgBt11Frame(
+            length=SEMG_BT11_PAYLOAD_LENGTH,
+            timestamp_ms=42,
+            accel_xyz=(1, 2, 3),
+            gyro_xyz=(127, 127, 127),
+            angles_pry=(10, 20, 30),
+            samples=tuple(SemgSample(channels=(125,) * 8) for _ in range(10)),
+            battery_level=90,
+        )
+    )
+
+    bad_header = bytearray(valid)
+    bad_header[0:2] = b"\xaa\xab"
+    with pytest.raises(PacketDecodeError, match="header"):
+        decode_semg_bt11_frame(bytes(bad_header))
+
+    bad_len = bytearray(valid)
+    bad_len[2] = 0x5E
+    with pytest.raises(PacketDecodeError, match="length"):
+        decode_semg_bt11_frame(bytes(bad_len))
+
+    bad_end = bytearray(valid)
+    bad_end[97] = 0x54
+    with pytest.raises(PacketDecodeError, match="end frame"):
+        decode_semg_bt11_frame(bytes(bad_end))

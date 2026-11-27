@@ -38,6 +38,7 @@ _TAKE_DIR_RE = re.compile(r"(?:^|_)take-(\d+)(?:_|$)")
 SEMG_CSV_COLUMNS: tuple[str, ...] = (
     "host_receive_utc",
     "host_receive_monotonic_ns",
+    "device_timestamp_ms",
     "ch1",
     "ch2",
     "ch3",
@@ -46,6 +47,15 @@ SEMG_CSV_COLUMNS: tuple[str, ...] = (
     "ch6",
     "ch7",
     "ch8",
+    "accel_x",
+    "accel_y",
+    "accel_z",
+    "gyro_x",
+    "gyro_y",
+    "gyro_z",
+    "pitch",
+    "roll",
+    "yaw",
 )
 
 INDEX_COLUMNS: tuple[str, ...] = (
@@ -565,18 +575,35 @@ class SessionWriter:
         *,
         host_receive_utc: str,
         host_receive_monotonic_ns: int,
+        device_timestamp_ms: int | None = None,
+        accel_xyz: tuple[int, int, int] | None = None,
+        gyro_xyz: tuple[int, int, int] | None = None,
+        angles_pry: tuple[int, int, int] | None = None,
     ) -> None:
-        """Append one decoded 8-channel sEMG packet with host receive timestamps."""
+        """Append one decoded 8-channel sEMG sample with host receive and BT-11 frame fields."""
         if self._closed:
             raise RuntimeError("Cannot write to a closed SessionWriter")
         if self._semg_writer is None or self._semg_csv_file is None:
             raise RuntimeError("SessionWriter was not initialized with enable_semg=True")
 
+        ax, ay, az = accel_xyz if accel_xyz is not None else ("", "", "")
+        gx, gy, gz = gyro_xyz if gyro_xyz is not None else ("", "", "")
+        pitch, roll, yaw = angles_pry if angles_pry is not None else ("", "", "")
         self._semg_writer.writerow(
             (
                 host_receive_utc,
                 host_receive_monotonic_ns,
+                "" if device_timestamp_ms is None else device_timestamp_ms,
                 *sample.channels,
+                ax,
+                ay,
+                az,
+                gx,
+                gy,
+                gz,
+                pitch,
+                roll,
+                yaw,
             )
         )
         self.semg_packets_received += 1
@@ -660,9 +687,11 @@ class SessionWriter:
                 "payload_format": {
                     "bt11_frame_size_bytes": SEMG_BT11_FRAME_SIZE_BYTES,
                     "legacy_placeholder_size_bytes": SEMG_PACKET_SIZE_BYTES,
-                    "endianness": "little",
+                    "timestamp_endianness": "big",
+                    "sample_encoding": "uint8_offset_binary",
+                    "samples_per_frame": 10,
                     "channels": 8,
-                    "unit": "raw_counts_unverified",
+                    "unit": "raw_uint8_counts_0_255",
                 },
                 "data_file": self.semg_filename,
                 "csv_columns": list(SEMG_CSV_COLUMNS),

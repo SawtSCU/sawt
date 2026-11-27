@@ -171,6 +171,20 @@ def test_dual_imu_and_semg_simulator_collection(tmp_path: Path) -> None:
         assert summary.semg_csv_path.is_file()
         assert summary.semg_csv_path.name == "esl-001_P01_take-01_semg.csv"
 
+        with summary.semg_csv_path.open("r", encoding="utf-8", newline="") as f:
+            semg_rows = list(csv.DictReader(f))
+        assert len(semg_rows) == summary.semg_packets_received
+        assert semg_rows[0]["accel_x"] == "1"
+        assert semg_rows[0]["accel_y"] == "111"
+        assert semg_rows[0]["accel_z"] == "121"
+        assert semg_rows[0]["gyro_x"] == "127"
+        assert semg_rows[0]["gyro_y"] == "127"
+        assert semg_rows[0]["gyro_z"] == "127"
+        assert semg_rows[0]["pitch"] == "205"
+        assert semg_rows[0]["roll"] == "71"
+        assert semg_rows[0]["yaw"] == "10"
+        assert "battery_level" not in semg_rows[0]
+
         meta = json.loads(summary.metadata_path.read_text(encoding="utf-8"))
         assert meta["modality"] == "imu_and_semg_placeholder"
         assert meta["semg"]["contract_status"] == SEMG_CONTRACT_STATUS
@@ -188,7 +202,8 @@ def test_dual_imu_and_semg_simulator_collection(tmp_path: Path) -> None:
 def test_synthesize_semg_pro_packet_decodes_cleanly() -> None:
     for tick in range(5):
         payload = synthesize_semg_pro_packet(tick)
-        counter, _, samples = decode_semg_bt11_frame(payload)
-        assert counter == tick * 20
-        assert len(samples) == 10
-        assert len(samples[0].channels) == 8
+        frame = decode_semg_bt11_frame(payload)
+        assert frame.timestamp_ms == tick * 20
+        assert frame.battery_level == 82
+        assert len(frame.samples) == 10
+        assert len(frame.samples[0].channels) == 8
