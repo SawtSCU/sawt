@@ -39,9 +39,9 @@ The Spring Boot API (`apps/api`) implements **Vertical Slice Architecture** ([v1
 
 | Area | Delivers |
 | :--- | :--- |
-| **PostgreSQL (`V9`–`V16`)** | `sync_server_seq` + composite-keyed `(user_id, id)` tables: `phrase_groups`, `favorite_phrases`, `user_settings`, `emergency_config`, `emergency_contacts` (AES-256-GCM), `erasure_requests`, and `event_outbox.user_id` *(note: `calibration_hints` is postponed)* |
-| **Sync & Account Endpoints** | `POST /api/v1/sync/{entity}/push`, `GET /api/v1/sync/{entity}/pull?cursor=`, `GET /api/v1/me/export`, `DELETE /api/v1/users/me` |
-| **Key Engineering Decisions** | **1.** Local-first composite `(user_id, id)` PKs & fixed singleton UUIDs · **2.** Deterministic LWW `(client_updated_at, device_id)` with `+5m`/`-1y` clock-skew bounds · **3.** Global `sync_server_seq` paired with per-user `pg_advisory_xact_lock` to prevent out-of-order cursor skips · **4.** Atomic 100-record batch push & soft `group_id` references · **5.** Tombstone propagation, 180-day partial-index purge, and long-offline full-resync rule · **6.** Application-layer AES-256-GCM encryption with `user_id:id:column` AAD binding & key versioning · **7.** Open-Closed `ExportContributor` & `ErasureStep` SPIs with password re-authentication |
+| **PostgreSQL (`V9`–`V15`)** | PowerSync-compatible `id UUID PRIMARY KEY` tables with indexed `user_id` (`ON DELETE CASCADE`): `phrase_groups`, `favorite_phrases`, `user_settings` (`id = user_id`), `emergency_config` (`id = user_id`), `emergency_contacts`, `erasure_requests`, and `event_outbox.user_id` *(note: `calibration_hints` is postponed)* |
+| **Sync & Account Endpoints** | `POST /api/v1/sync/upload` (PowerSync upload connector), `GET /.well-known/jwks.json` (PowerSync JWT auth), `GET /api/v1/me/export`, `DELETE /api/v1/users/me` |
+| **Key Engineering Decisions** | **1.** PowerSync for real-time download streaming & new-device bootstrap + Spring Boot upload connector · **2.** Single-column `id UUID PRIMARY KEY` (UUIDv4 for collections, `CHECK (id = user_id)` for singletons) with `row.user_id == jwtUserId` guard · **3.** Whole-row LWW `(client_updated_at, device_id)` with `+5m` clamp / `-1y` reject · **4.** Atomic 100-op batch uploads, soft `group_id` references & per-user caps · **5.** Indefinite PostgreSQL tombstones for delete-vs-edit LWW (Sync Rules filter `AND deleted_at IS NULL`) · **6.** Standard `VARCHAR` `emergency_contacts` (TLS + disk encryption at rest) with immediate tombstone PII nulling (`ck_emergency_contacts_live`) · **7.** Open-Closed `ExportContributor` & `ErasureStep` SPIs with password re-authentication |
 
 - **Deep-Dive References:** [v2/decisions-and-flows.md](v2/decisions-and-flows.md) · [v2/design.md](v2/design.md) · [v2/checklist.md](v2/checklist.md)
 
@@ -96,8 +96,8 @@ The Spring Boot API (`apps/api`) implements **Vertical Slice Architecture** ([v1
 | **REST Endpoints** | `POST /api/v1/backups/upload-url`, `POST /api/v1/backups/confirm`, `GET /api/v1/backups/latest`, `DELETE /api/v1/backups`, `PUT /api/v1/consents/{type}`, `POST /api/v1/feedback` |
 
 ### Key Architectural Decisions (Phase 5 Defense Rationale)
-1. **Why Client-Side Zero-Knowledge E2EE for Backups vs. Server-Side AES-256-GCM in Phase 2?**
-   - In Phase 2, `emergency_contacts` uses **server-side AES-256-GCM** because the backend must decrypt contacts when generating a single-click GDPR JSON export.
+1. **Why Client-Side Zero-Knowledge E2EE for Backups vs. Standard Server-Readable Storage in Phase 2?**
+   - In Phase 2, `emergency_contacts` is stored as standard server-readable `VARCHAR` columns (protected by TLS and disk encryption at rest) so the backend can assemble a single-click GDPR JSON export directly.
    - In Phase 5, **conversation history backups** contain deeply personal daily dialogues that the server never needs to inspect. The Android client derives an AES-256-GCM key locally from the user's backup PIN/passphrase (via Argon2id KDF) and uploads **ciphertext only** directly to S3/R2 via presigned URLs. Even a full server + S3 compromise cannot read user conversations.
 2. **Why Presigned S3/R2 Upload URLs (`upload-url` $\rightarrow$ `confirm`)?**
    - Streaming multi-megabyte encrypted backup chunks through the Spring Boot JVM wastes API memory and bandwidth. The two-step presigned URL flow lets the phone upload directly to S3/R2 and then commit the metadata row (`backup_chunks`) in PostgreSQL upon completion.
