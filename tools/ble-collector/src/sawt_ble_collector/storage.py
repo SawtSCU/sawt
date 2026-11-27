@@ -30,8 +30,27 @@ DATA_FILENAME = "imu_packets.csv"
 SEMG_DATA_FILENAME = "semg_packets.csv"
 METADATA_FILENAME = "metadata.json"
 INDEX_FILENAME = "index.csv"
+PERSONS_FILENAME = "persons.csv"
+
+PERSON_GENDERS: tuple[str, ...] = ("Male", "Female")
+PERSON_SIZE_CATEGORIES: tuple[str, ...] = ("Small", "Medium", "Large")
+PERSON_COLUMNS: tuple[str, ...] = (
+    "participant_code",
+    "name",
+    "gender",
+    "height_cm",
+    "size_category",
+    "age",
+    "created_at_utc",
+    "updated_at_utc",
+)
 
 QualityStatus = Literal["pending", "valid", "discarded"]
+FolderStructure = Literal["sentence_person_takes", "person_sentence_takes"]
+FOLDER_STRUCTURE_LABELS: dict[str, FolderStructure] = {
+    "Sentence > Person > Takes": "sentence_person_takes",
+    "Person > Sentence > Takes": "person_sentence_takes",
+}
 _UNSAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _TAKE_DIR_RE = re.compile(r"(?:^|_)take-(\d+)(?:_|$)")
 
@@ -204,8 +223,9 @@ def resolve_target_parent(
     output_root: Path,
     *,
     signing_label: SigningLabel | None,
+    folder_structure: FolderStructure = "sentence_person_takes",
 ) -> Path:
-    """Resolve `<output_root>/<sentence_id_or_unlabeled>/<P01_or_session>`."""
+    """Resolve the parent directory for a session using the selected folder hierarchy."""
     base_root = Path(output_root)
     group_raw = (
         signing_label.sentence_id or signing_label.gloss
@@ -218,7 +238,11 @@ def resolve_target_parent(
         else "unlabeled"
     )
     p_dir = _participant_segment(signing_label)
-    return base_root / sentence_dir / p_dir
+    if folder_structure == "person_sentence_takes":
+        return base_root / p_dir / sentence_dir
+    if folder_structure == "sentence_person_takes":
+        return base_root / sentence_dir / p_dir
+    raise ValueError(f"Unsupported folder_structure: {folder_structure!r}")
 
 
 def next_take_number(
@@ -227,6 +251,7 @@ def next_take_number(
     sentence_id: str | None = None,
     gloss: str | None = None,
     participant_code: int | str | None = None,
+    folder_structure: FolderStructure = "sentence_person_takes",
 ) -> int:
     """Return the next 1-based Take # for the given sentence/person group."""
     probe_label = SigningLabel.from_inputs(
@@ -234,7 +259,11 @@ def next_take_number(
         gloss=gloss,
         participant_code=participant_code,
     )
-    target_parent = resolve_target_parent(output_root, signing_label=probe_label)
+    target_parent = resolve_target_parent(
+        output_root,
+        signing_label=probe_label,
+        folder_structure=folder_structure,
+    )
     if not target_parent.is_dir():
         return 1
 
@@ -451,6 +480,7 @@ class SessionWriter:
         signing_label: SigningLabel | None = None,
         sample_name: str | None = None,
         quality_status: QualityStatus = "valid",
+        folder_structure: FolderStructure = "sentence_person_takes",
         enable_semg: bool = False,
         semg_service_uuid: str | None = None,
         semg_characteristic_uuid: str | None = None,
@@ -478,6 +508,7 @@ class SessionWriter:
         target_parent = resolve_target_parent(
             self.output_root,
             signing_label=signing_label,
+            folder_structure=folder_structure,
         )
 
         self.session_dir = _allocate_unique_dir(target_parent, folder_name)
@@ -730,3 +761,166 @@ class SessionWriter:
 
     def __exit__(self, exc_type, exc, tb) -> None:
         self.close()
+
+
+@dataclass(frozen=True, slots=True)
+class PersonProfile:
+    """Participant profile stored in <output_root>/persons.csv."""
+
+    participant_code: str
+    name: str
+    gender: str
+    height_cm: float
+    size_category: str
+    age: int
+    created_at_utc: str = ""
+    updated_at_utc: str = ""
+
+    @classmethod
+    def from_inputs(
+        cls,
+        *,
+        participant: int | str,
+        name: str,
+        gender: str,
+        height_cm: float | str,
+        size_category: str,
+        age: int | str,
+    ) -> PersonProfile:
+        code = format_person_code(participant)
+        if not code:
+            raise ValueError("Person # must be a positive integer.")
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("Name is required.")
+        clean_gender = gender.strip()
+        if clean_gender not in PERSON_GENDERS:
+            raise ValueError(f"Gender must be one of: {', '.join(PERSON_GENDERS)}.")
+        try:
+            height_val = float(height_cm)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Height (cm) must be a positive number.") from exc
+        if height_val <= 0:
+            raise ValueError("Height (cm) must be a positive number.")
+        clean_size = size_category.strip()
+        if clean_size not in PERSON_SIZE_CATEGORIES:
+            raise ValueError(
+                f"Size must be one of: {', '.join(PERSON_SIZE_CATEGORIES)}."
+            )
+        try:
+            age_val = int(str(age).strip())
+        except ValueError as exc:
+            raise ValueError("Age must be a positive integer.") from exc
+        if age_val <= 0:
+            raise ValueError("Age must be a positive integer.")
+
+        return cls(
+            participant_code=code,
+            name=clean_name,
+            gender=clean_gender,
+            height_cm=height_val,
+            size_category=clean_size,
+            age=age_val,
+        )
+
+
+def _format_height(height_cm: float) -> str:
+    return str(int(height_cm)) if float(height_cm).is_integer() else f"{height_cm:g}"
+
+
+def load_person_profiles(output_root: Path) -> list[PersonProfile]:
+    """Load all participant profiles from <output_root>/persons.csv."""
+    persons_path = Path(output_root) / PERSONS_FILENAME
+    if not persons_path.is_file():
+        return []
+
+    profiles: list[PersonProfile] = []
+    with persons_path.open("r", encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            code = format_person_code(row.get("participant_code"))
+            if not code:
+                continue
+            try:
+                height_val = float(row.get("height_cm") or 0)
+                age_val = int(float(row.get("age") or 0))
+            except ValueError:
+                continue
+            profiles.append(
+                PersonProfile(
+                    participant_code=code,
+                    name=(row.get("name") or "").strip(),
+                    gender=(row.get("gender") or "").strip(),
+                    height_cm=height_val,
+                    size_category=(row.get("size_category") or "").strip(),
+                    age=age_val,
+                    created_at_utc=(row.get("created_at_utc") or "").strip(),
+                    updated_at_utc=(row.get("updated_at_utc") or "").strip(),
+                )
+            )
+    return profiles
+
+
+def next_person_number(output_root: Path) -> int:
+    """Return the next unused integer Person # based on <output_root>/persons.csv."""
+    max_num = 0
+    for profile in load_person_profiles(output_root):
+        match = re.fullmatch(r"P(\d+)", profile.participant_code)
+        if match:
+            max_num = max(max_num, int(match.group(1)))
+    return max_num + 1
+
+
+def upsert_person_profile(output_root: Path, profile: PersonProfile) -> Path:
+    """Insert or update a participant profile in <output_root>/persons.csv."""
+    root = Path(output_root)
+    root.mkdir(parents=True, exist_ok=True)
+    persons_path = root / PERSONS_FILENAME
+    now = utc_now_iso()
+
+    rows: list[dict[str, str]] = []
+    replaced = False
+    if persons_path.is_file():
+        with persons_path.open("r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            for existing in reader:
+                row_clean = {col: existing.get(col, "") for col in PERSON_COLUMNS}
+                if row_clean["participant_code"] == profile.participant_code:
+                    created_at = row_clean["created_at_utc"] or now
+                    rows.append(
+                        {
+                            "participant_code": profile.participant_code,
+                            "name": profile.name,
+                            "gender": profile.gender,
+                            "height_cm": _format_height(profile.height_cm),
+                            "size_category": profile.size_category,
+                            "age": str(profile.age),
+                            "created_at_utc": created_at,
+                            "updated_at_utc": now,
+                        }
+                    )
+                    replaced = True
+                else:
+                    rows.append(row_clean)
+
+    if not replaced:
+        rows.append(
+            {
+                "participant_code": profile.participant_code,
+                "name": profile.name,
+                "gender": profile.gender,
+                "height_cm": _format_height(profile.height_cm),
+                "size_category": profile.size_category,
+                "age": str(profile.age),
+                "created_at_utc": profile.created_at_utc or now,
+                "updated_at_utc": now,
+            }
+        )
+
+    rows.sort(key=lambda r: r["participant_code"])
+    with persons_path.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=PERSON_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    return persons_path
