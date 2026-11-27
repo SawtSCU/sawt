@@ -39,6 +39,7 @@ class AuditAspectTest {
     @BeforeEach
     void setUp() {
         auditLogRepository.deleteAll();
+        jdbcTemplate.update("DELETE FROM users WHERE email LIKE 'audit-test-%@example.com'");
     }
 
     @AfterEach
@@ -46,9 +47,18 @@ class AuditAspectTest {
         SecurityContextHolder.clearContext();
     }
 
+    private UUID createTestUser() {
+        UUID userId = UUID.randomUUID();
+        jdbcTemplate.update(
+                "INSERT INTO users (id, email, email_verified) VALUES (?, ?, false)",
+                userId,
+                "audit-test-" + userId + "@example.com");
+        return userId;
+    }
+
     @Test
     void logsDeclarativelyUsingSpelUserIdAndMetadata() {
-        UUID userId = UUID.randomUUID();
+        UUID userId = createTestUser();
         sampleService.declarativeLogout(userId, true);
 
         List<AuditService.AuditEntryView> entries = auditService.findByEventType(AuditEventType.LOGOUT);
@@ -59,7 +69,7 @@ class AuditAspectTest {
 
     @Test
     void fallsBackToAuthenticatedJwtSubjectWhenNoUserIdSpecified() {
-        UUID jwtUserId = UUID.randomUUID();
+        UUID jwtUserId = createTestUser();
         Jwt jwt = Jwt.withTokenValue("test-token")
                 .header("alg", "HS256")
                 .subject(jwtUserId.toString())
@@ -77,13 +87,14 @@ class AuditAspectTest {
 
     @Test
     void conditionalAuditingSkipsUnlessMarkRecordedCalled() {
-        UUID userId = UUID.randomUUID();
+        UUID userId = createTestUser();
 
         sampleService.conditionalAction(userId, false);
         assertThat(auditService.findByEventType(AuditEventType.PASSWORD_RESET_REQUESTED)).isEmpty();
 
         sampleService.conditionalAction(userId, true);
-        List<AuditService.AuditEntryView> entries = auditService.findByEventType(AuditEventType.PASSWORD_RESET_REQUESTED);
+        List<AuditService.AuditEntryView> entries = auditService
+                .findByEventType(AuditEventType.PASSWORD_RESET_REQUESTED);
         assertThat(entries).hasSize(1);
         assertThat(entries.getFirst().userId()).isEqualTo(userId);
     }
@@ -99,8 +110,7 @@ class AuditAspectTest {
         Integer userCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM users WHERE id = ?",
                 Integer.class,
-                userId
-        );
+                userId);
         assertThat(userCount).isZero();
     }
 
@@ -115,8 +125,7 @@ class AuditAspectTest {
         Integer userCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM users WHERE id = ?",
                 Integer.class,
-                userId
-        );
+                userId);
         assertThat(userCount).isZero();
 
         List<AuditService.AuditEntryView> failed = auditService.findByEventType(AuditEventType.LOGIN_FAILED);
@@ -126,8 +135,8 @@ class AuditAspectTest {
 
     @Test
     void nestedAuditedScopesRemainIsolated() {
-        UUID outerId = UUID.randomUUID();
-        UUID innerId = UUID.randomUUID();
+        UUID outerId = createTestUser();
+        UUID innerId = createTestUser();
 
         sampleService.outerAction(outerId, innerId);
 
@@ -176,11 +185,7 @@ class AuditAspectTest {
         }
 
         @Transactional
-        @Audited(
-                value = AuditEventType.LOGOUT,
-                userId = "#uid",
-                metadata = "allDevices=#all"
-        )
+        @Audited(value = AuditEventType.LOGOUT, userId = "#uid", metadata = "allDevices=#all")
         public void declarativeLogout(UUID uid, boolean all) {
         }
 
@@ -204,8 +209,7 @@ class AuditAspectTest {
             jdbcTemplate.update(
                     "INSERT INTO users (id, email, email_verified) VALUES (?, ?, false)",
                     userId,
-                    email
-            );
+                    email);
         }
 
         @Transactional
@@ -214,8 +218,7 @@ class AuditAspectTest {
             jdbcTemplate.update(
                     "INSERT INTO users (id, email, email_verified) VALUES (?, ?, false)",
                     userId,
-                    email
-            );
+                    email);
             AuditContext.meta("reason", "TEST_BOOM");
             throw new IllegalStateException("boom");
         }
