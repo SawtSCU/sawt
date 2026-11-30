@@ -35,13 +35,13 @@ The Spring Boot API (`apps/api`) implements **Vertical Slice Architecture** ([v1
 
 ## Phase 2 – Local-First Sync & Account Data Rights (`V2`)
 
-**Goal:** Enable offline-first device operation with deterministic LWW + tombstone synchronization across five user data types, protect third-party emergency contacts at rest, and provide GDPR-compliant data export and staged account erasure.
+**Goal:** Enable offline-first device operation with deterministic LWW + tombstone synchronization across five user data types, protect third-party emergency contacts at rest, and provide staged account erasure *(GDPR data export `GET /api/v1/me/export` is postponed to Phase 5)*.
 
 | Area | Delivers |
 | :--- | :--- |
 | **PostgreSQL (`V9`–`V15`)** | PowerSync-compatible `id UUID PRIMARY KEY` tables with indexed `user_id` (`ON DELETE CASCADE`): `phrase_groups`, `favorite_phrases`, `user_settings` (`id = user_id`), `emergency_config` (`id = user_id`), `emergency_contacts`, `erasure_requests`, and `event_outbox.user_id` *(note: `calibration_hints` is postponed)* |
-| **Sync & Account Endpoints** | `POST /api/v1/sync/upload` (PowerSync upload connector), `GET /.well-known/jwks.json` (PowerSync JWT auth), `GET /api/v1/me/export`, `DELETE /api/v1/users/me` |
-| **Key Engineering Decisions** | **1.** PowerSync for real-time download streaming & new-device bootstrap + Spring Boot upload connector · **2.** Single-column `id UUID PRIMARY KEY` (UUIDv4 for collections, `CHECK (id = user_id)` for singletons) with `row.user_id == jwtUserId` guard · **3.** Whole-row LWW `(client_updated_at, device_id)` with `+5m` clamp / `-1y` reject · **4.** Atomic 100-op batch uploads, soft `group_id` references & per-user caps · **5.** Indefinite PostgreSQL tombstones for delete-vs-edit LWW (Sync Rules filter `AND deleted_at IS NULL`) · **6.** Standard `VARCHAR` `emergency_contacts` (TLS + disk encryption at rest) with immediate tombstone PII nulling (`ck_emergency_contacts_live`) · **7.** Open-Closed `ExportContributor` & `ErasureStep` SPIs with password re-authentication |
+| **Sync & Account Endpoints** | `POST /api/v1/sync/upload` (PowerSync upload connector), `GET /.well-known/jwks.json` (PowerSync JWT auth), `DELETE /api/v1/users/me`, `POST /api/v1/auth/cancel-deletion` *(postponed: `GET /api/v1/me/export`)* |
+| **Key Engineering Decisions** | **1.** PowerSync for real-time download streaming & new-device bootstrap + Spring Boot upload connector · **2.** Single-column `id UUID PRIMARY KEY` (UUIDv4 for collections, `CHECK (id = user_id)` for singletons) with `row.user_id == jwtUserId` guard · **3.** Whole-row LWW `(client_updated_at, device_id)` with `+5m` clamp / `-1y` reject · **4.** Atomic 100-op batch uploads, soft `group_id` references & per-user caps · **5.** Indefinite PostgreSQL tombstones for delete-vs-edit LWW (Sync Rules filter `AND deleted_at IS NULL`) · **6.** Standard `VARCHAR` `emergency_contacts` (TLS + disk encryption at rest) with immediate tombstone PII nulling (`ck_emergency_contacts_live`) · **7.** Open-Closed `ErasureStep` SPI with password re-authentication (`ExportContributor` SPI postponed to Phase 5) |
 
 - **Deep-Dive References:** [v2/decisions-and-flows.md](v2/decisions-and-flows.md) · [v2/design.md](v2/design.md) · [v2/checklist.md](v2/checklist.md)
 
@@ -93,7 +93,7 @@ The Spring Boot API (`apps/api`) implements **Vertical Slice Architecture** ([v1
 | Area | Delivers |
 | :--- | :--- |
 | **PostgreSQL & Storage** | `backup_chunks`, `consents`, `training_samples`, `translation_feedback` + S3/R2 prefixes `backups/{user_id}/{seq}` and `training/{sample_id}` |
-| **REST Endpoints** | `POST /api/v1/backups/upload-url`, `POST /api/v1/backups/confirm`, `GET /api/v1/backups/latest`, `DELETE /api/v1/backups`, `PUT /api/v1/consents/{type}`, `POST /api/v1/feedback` |
+| **REST Endpoints** | `POST /api/v1/backups/upload-url`, `POST /api/v1/backups/confirm`, `GET /api/v1/backups/latest`, `DELETE /api/v1/backups`, `PUT /api/v1/consents/{type}`, `POST /api/v1/feedback`, `GET /api/v1/me/export` *(postponed from Phase 2)* |
 
 ### Key Architectural Decisions (Phase 5 Defense Rationale)
 1. **Why Client-Side Zero-Knowledge E2EE for Backups vs. Standard Server-Readable Storage in Phase 2?**

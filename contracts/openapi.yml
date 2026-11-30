@@ -108,66 +108,6 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimitedError"
 
-  /auth/google:
-    post:
-      summary: Google Sign-In
-      description: >
-        Authenticates via Google ID token. Auto-creates account and links with existing accounts
-        matching the verified email. Automatically marks email as verified.
-      operationId: googleLogin
-      tags:
-        - Authentication
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/GoogleAuthRequest"
-            example:
-              idToken: eyJhbGciOiJSUzI1NiIsImtpZCI6...
-              device:
-                deviceId: 3fa85f64-5717-4562-b3fc-2c963f66afa6
-                platform: android
-                name: Pixel 8
-                pushToken: null
-      responses:
-        "200":
-          description: Existing user authenticated.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/GoogleAuthResponse"
-        "201":
-          description: New user created and authenticated.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/GoogleAuthResponse"
-        "400":
-          $ref: "#/components/responses/ValidationError"
-        "401":
-          description: Google ID token is invalid, expired, or audience does not match.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              example:
-                code: INVALID_GOOGLE_TOKEN
-                message: Invalid or expired Google ID token.
-                requestId: 7f3c-8a1b
-        "403":
-          description: Google account email is not verified.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              example:
-                code: GOOGLE_EMAIL_NOT_VERIFIED
-                message: Google account email has not been verified.
-                requestId: 7f3c-8a1b
-        "429":
-          $ref: "#/components/responses/RateLimitedError"
-
   /auth/refresh:
     post:
       summary: Refresh access token
@@ -547,6 +487,72 @@ paths:
                     message: This step has already been completed.
                     requestId: 7f3c-8a1b
 
+  /sync/upload:
+    post:
+      summary: Upload offline sync mutations (PowerSync Upload Connector)
+      description: >
+        Applies a batch of up to 100 offline client mutations (max 256 KB) atomically using
+        whole-row Last-Write-Wins (clientUpdatedAt, deviceId) with +5m future-clock clamping,
+        -1y rejection, intra-batch deduplication, and immediate tombstone PII nulling.
+      operationId: syncUpload
+      tags:
+        - Sync
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SyncUploadRequest"
+      responses:
+        "200":
+          description: Batch processed atomically.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncUploadResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          description: Foreign device or cross-user record ID collision.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Unsupported sync entity name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: SYNC_ENTITY_NOT_FOUND
+                message: "Unsupported sync entity: unknown_table"
+                requestId: 7f3c-8a1b
+        "413":
+          description: Batch exceeds 100 operations or 256 KB payload size.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: SYNC_BATCH_TOO_LARGE
+                message: Sync upload batch exceeds the 256 KB maximum payload size.
+                requestId: 7f3c-8a1b
+        "422":
+          description: Per-user live record limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: SYNC_LIMIT_EXCEEDED
+                message: phrase_groups limit of 50 live records exceeded.
+                requestId: 7f3c-8a1b
+
 components:
   securitySchemes:
     BearerAuth:
@@ -734,18 +740,6 @@ components:
         device:
           $ref: "#/components/schemas/DeviceDto"
 
-    GoogleAuthRequest:
-      type: object
-      required:
-        - idToken
-        - device
-      properties:
-        idToken:
-          type: string
-          description: Google OpenID Connect ID token.
-        device:
-          $ref: "#/components/schemas/DeviceDto"
-
     AuthSuccessResponse:
       type: object
       required:
@@ -779,22 +773,6 @@ components:
         message:
           type: string
           nullable: true
-
-    GoogleAuthResponse:
-      type: object
-      required:
-        - data
-      properties:
-        data:
-          allOf:
-            - $ref: "#/components/schemas/AuthSuccessResponse/properties/data"
-            - type: object
-              required:
-                - isNewUser
-              properties:
-                isNewUser:
-                  type: boolean
-                  example: true
 
     RefreshTokenRequest:
       type: object
@@ -1051,3 +1029,75 @@ components:
         requestId:
           type: string
           example: 7f3c-8a1b-4321
+
+    SyncUploadRequest:
+      type: object
+      required:
+        - deviceId
+        - operations
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        operations:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/SyncOperation"
+
+    SyncOperation:
+      type: object
+      required:
+        - entity
+        - id
+        - op
+        - clientUpdatedAt
+      properties:
+        entity:
+          type: string
+          enum:
+            - phrase_groups
+            - favorite_phrases
+            - user_settings
+            - emergency_config
+            - emergency_contacts
+        id:
+          type: string
+          format: uuid
+        op:
+          type: string
+          enum: [UPSERT, DELETE]
+        clientUpdatedAt:
+          type: string
+          format: date-time
+        data:
+          type: object
+          nullable: true
+          additionalProperties: true
+
+    SyncUploadResponse:
+      type: object
+      required:
+        - results
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/SyncOperationResult"
+
+    SyncOperationResult:
+      type: object
+      required:
+        - entity
+        - id
+        - status
+      properties:
+        entity:
+          type: string
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [APPLIED, STALE]
