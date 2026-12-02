@@ -47,3 +47,10 @@ sawt:
     enabled: true
     auth-capacity: 25
     auth-refill-seconds: 60
+
+logging:
+  level:
+    root: WARN
+    com.sawt: INFO
+    org.testcontainers: WARN
+    tc: WARN
