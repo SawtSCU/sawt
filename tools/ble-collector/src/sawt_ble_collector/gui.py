@@ -2,16 +2,22 @@
 
 Provides a zero-dependency interface to scan for Sawt / XIAO-IMU devices (or
 use the built-in GATT simulator), start/stop recordings, monitor live 6-axis
-IMU readings, and inspect session output paths.
+IMU readings, and inspect session output paths. With the optional ESL model
+package installed (tools/esl-model), section 4 recognises signs live while
+recording (see inference.py).
 """
 
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import queue
+import shutil
+import tempfile
 import threading
+import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 from typing import Any
@@ -36,6 +42,7 @@ from sawt_ble_collector.protocol import (
     SemgBt11Frame,
     SemgSample,
 )
+from sawt_ble_collector.inference import ENV_MODEL_PATH, LiveInference, esl_import_error
 from sawt_ble_collector.prompts import PromptSentence, load_prompt_list
 from sawt_ble_collector.simulator import (
     SIMULATED_DEVICE_ADDRESS,
@@ -332,6 +339,11 @@ class SawtCollectorApp:
         self._malformed_count = 0
         self._semg_packets_count = 0
         self._semg_malformed_count = 0
+        self._inference: LiveInference | None = None
+        self._live_session: LiveInference | None = None  # set while a recording feeds the model
+        self._live_t0 = 0.0  # host monotonic seconds when that recording started
+        self._live_demo_dir: Path | None = None
+        self._class_bars: dict[str, tuple[ttk.Progressbar, tk.StringVar]] = {}
 
         # Tk variables
         self.simulate_var = tk.BooleanVar(value=False)
@@ -374,7 +386,16 @@ class SawtCollectorApp:
             tk.StringVar(value="—") for _ in range(SEMG_CHANNEL_COUNT)
         ]
 
+        self.model_var = tk.StringVar(value="No model loaded")
+        self.live_enabled_var = tk.BooleanVar(value=True)
+        self.live_demo_var = tk.BooleanVar(value=False)
+        self.sign_var = tk.StringVar(value="—")
+        self.sign_detail_var = tk.StringVar(value="Load a model trained with sawt-esl")
+
         self._build_ui()
+        env_model = os.environ.get(ENV_MODEL_PATH, "").strip()
+        if env_model:
+            self.load_model(env_model)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(50, self._poll_queue)
 
@@ -692,12 +713,50 @@ class SawtCollectorApp:
             )
             self._inline_semg_bars.append(bar)
 
-        # 4. Activity Log
-        log_frame = ttk.LabelFrame(outer, text="4. Activity Log", padding=8)
+        # 4. Live sign recognition (optional; needs tools/esl-model installed)
+        sign_frame = ttk.LabelFrame(
+            outer, text="4. Live Sign Recognition (ESL model)", padding=10
+        )
+        sign_frame.pack(fill=tk.X, pady=(0, 8))
+
+        sign_row1 = ttk.Frame(sign_frame)
+        sign_row1.pack(fill=tk.X, pady=(0, 6))
+        self.load_model_btn = ttk.Button(
+            sign_row1, text="Load Model...", command=self._browse_model
+        )
+        self.load_model_btn.pack(side=tk.LEFT)
+        ttk.Label(sign_row1, textvariable=self.model_var).pack(side=tk.LEFT, padx=(8, 12))
+        self.live_demo_check = ttk.Checkbutton(
+            sign_row1,
+            text="Live demo (don't save takes)",
+            variable=self.live_demo_var,
+        )
+        self.live_demo_check.pack(side=tk.RIGHT)
+        self.live_check = ttk.Checkbutton(
+            sign_row1, text="Recognise while recording", variable=self.live_enabled_var
+        )
+        self.live_check.pack(side=tk.RIGHT, padx=(0, 12))
+
+        sign_row2 = ttk.Frame(sign_frame)
+        sign_row2.pack(fill=tk.X)
+        sign_left = ttk.Frame(sign_row2)
+        sign_left.pack(side=tk.LEFT, padx=(0, 16))
+        self.sign_label = tk.Label(
+            sign_left, textvariable=self.sign_var, font=("Segoe UI", 22, "bold"),
+            width=12, anchor=tk.W,
+        )
+        self.sign_label.pack(anchor=tk.W)
+        self._sign_fg = self.sign_label.cget("fg")
+        ttk.Label(sign_left, textvariable=self.sign_detail_var).pack(anchor=tk.W)
+        self._class_bars_frame = ttk.Frame(sign_row2)
+        self._class_bars_frame.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        # 5. Activity Log
+        log_frame = ttk.LabelFrame(outer, text="5. Activity Log", padding=8)
         log_frame.pack(fill=tk.BOTH, expand=True)
 
         self.log_text = scrolledtext.ScrolledText(
-            log_frame, height=9, state=tk.DISABLED, wrap=tk.WORD
+            log_frame, height=4, state=tk.DISABLED, wrap=tk.WORD
         )
         self.log_text.pack(fill=tk.BOTH, expand=True)
 
@@ -742,6 +801,97 @@ class SawtCollectorApp:
         has_last = (not busy) and (self._last_session_dir is not None)
         self.keep_btn.configure(state=tk.NORMAL if has_last else tk.DISABLED)
         self.discard_btn.configure(state=tk.NORMAL if has_last else tk.DISABLED)
+        self.load_model_btn.configure(state=idle_state)
+        self.live_check.configure(state=idle_state)
+        self.live_demo_check.configure(state=idle_state)
+
+    # ---- 4. live sign recognition ----------------------------------------------------------------
+    def _browse_model(self) -> None:
+        chosen = filedialog.askopenfilename(
+            title="Select ESL Model Bundle (from sawt-esl train)",
+            filetypes=[("Model bundle", "*.joblib"), ("All files", "*.*")],
+        )
+        if chosen:
+            self.load_model(chosen)
+
+    def load_model(self, path: str | Path) -> bool:
+        """Load a model bundle for live recognition; reports problems in the log, never raises."""
+        reason = esl_import_error()
+        if reason:
+            self.model_var.set("ESL model package not installed")
+            self._append_log(f"ERROR: {reason}")
+            return False
+        try:
+            inference = LiveInference(path, self._on_live_event)
+        except Exception as exc:  # noqa: BLE001 - any unreadable file is a user error here
+            self._append_log(f"ERROR: Could not load model {path}: {exc}")
+            return False
+        if self._inference is not None:
+            self._inference.stop()
+        self._inference = inference
+        self.model_var.set(
+            f"{inference.model_path.name}: {inference.cfg.model}, "
+            f"{len(inference.classes)} signs, trained on {inference.trained_on} takes"
+        )
+        for child in self._class_bars_frame.winfo_children():
+            child.destroy()
+        self._class_bars = {}
+        rows = 4  # more signs wrap into extra columns, so the window does not grow taller
+        for i, name in enumerate(inference.classes):
+            row, col = i % rows, 3 * (i // rows)
+            self._class_bars_frame.columnconfigure(col + 1, weight=1)
+            ttk.Label(self._class_bars_frame, text=name, width=12).grid(
+                row=row, column=col, sticky=tk.W
+            )
+            bar = ttk.Progressbar(self._class_bars_frame, maximum=100, mode="determinate")
+            bar.grid(row=row, column=col + 1, sticky="ew", padx=(4, 6), pady=1)
+            pct = tk.StringVar(value="")
+            ttk.Label(self._class_bars_frame, textvariable=pct, width=5).grid(
+                row=row, column=col + 2, sticky=tk.E, padx=(0, 10)
+            )
+            self._class_bars[name] = (bar, pct)
+        self.sign_var.set("—")
+        self.sign_detail_var.set(
+            "Ready: signs are recognised while recording "
+            f"(result ~{inference.live_config.end_quiet_s:.1f} s after each sign ends)"
+        )
+        self._append_log(
+            f"Loaded ESL model {inference.model_path} (signs: {', '.join(inference.classes)})."
+        )
+        return True
+
+    def _on_live_event(self, event: Any) -> None:
+        """Called on the inference worker thread: hand the event to the Tk thread."""
+        if isinstance(event, Exception):
+            self._ui_queue.put(UiMessage("live_error", f"{type(event).__name__}: {event}"))
+        elif hasattr(event, "label"):
+            self._ui_queue.put(UiMessage("live_prediction", event))
+        else:
+            self._ui_queue.put(UiMessage("live_started", event))
+
+    def _show_probabilities(self, probabilities: dict[str, float]) -> None:
+        for name, (bar, pct) in self._class_bars.items():
+            p = probabilities.get(name, 0.0)
+            bar["value"] = 100 * p
+            pct.set(f"{100 * p:.0f}%")
+
+    def _finish_live_take(
+        self, inference: LiveInference, session_dir: Path | None, demo_root: Path | None
+    ) -> None:
+        """Worker thread after a recording: stop the live stream, classify the whole take, and
+        delete the temporary output folder if it was a live-demo recording."""
+        try:
+            inference.stop()
+            result: Any = None
+            if session_dir is not None:
+                try:
+                    result = inference.classify_take(session_dir)
+                except Exception as exc:  # noqa: BLE001 - e.g. a take too short to classify
+                    result = f"{type(exc).__name__}: {exc}"
+            self._ui_queue.put(UiMessage("live_take_done", (result, demo_root is not None)))
+        finally:
+            if demo_root is not None:
+                shutil.rmtree(demo_root, ignore_errors=True)
 
     def _selected_folder_structure(self) -> FolderStructure:
         return FOLDER_STRUCTURE_LABELS.get(
@@ -965,6 +1115,25 @@ class SawtCollectorApp:
             )
             return
 
+        # Read Tk state here: the recording worker thread must not touch Tk variables.
+        folder_structure = self._selected_folder_structure()
+
+        # Live recognition: the BLE callbacks below also feed every packet to the model.
+        live = self._inference if self.live_enabled_var.get() else None
+        demo_root: Path | None = None
+        if live is not None and self.live_demo_var.get():
+            demo_root = Path(tempfile.mkdtemp(prefix="sawt-live-demo-"))
+            output_dir = demo_root  # deleted again when the recording ends
+        self._live_session = live
+        self._live_demo_dir = demo_root
+        if live is not None:
+            live.start()
+            self._live_t0 = time.monotonic()
+            self.sign_var.set("…")
+            self.sign_label.configure(fg=self._sign_fg)
+            self.sign_detail_var.set("Listening: sign, then rest ~2 s for the result")
+            self._show_probabilities({})
+
         self._packets_count = 0
         self._malformed_count = 0
         self._semg_packets_count = 0
@@ -986,7 +1155,9 @@ class SawtCollectorApp:
             f"Starting dual IMU + sEMG {'simulated ' if simulate else ''}recording to {output_dir}..."
         )
 
-        def _on_sample(sample: ImuSample, utc_ts: str, _mono_ns: int) -> None:
+        def _on_sample(sample: ImuSample, utc_ts: str, mono_ns: int) -> None:
+            if live is not None:
+                live.feed_imu(sample, mono_ns)
             self._ui_queue.put(UiMessage("sample", (sample, utc_ts)))
 
         def _on_malformed(reason: str) -> None:
@@ -995,7 +1166,9 @@ class SawtCollectorApp:
         def _on_semg_sample(sample: SemgSample, utc_ts: str, _mono_ns: int) -> None:
             self._ui_queue.put(UiMessage("semg_sample", (sample, utc_ts)))
 
-        def _on_semg_frame(frame: SemgBt11Frame, utc_ts: str, _mono_ns: int) -> None:
+        def _on_semg_frame(frame: SemgBt11Frame, utc_ts: str, mono_ns: int) -> None:
+            if live is not None:
+                live.feed_semg_frame(frame, mono_ns)
             self._ui_queue.put(UiMessage("semg_frame", (frame, utc_ts)))
 
         def _on_semg_malformed(reason: str) -> None:
@@ -1035,7 +1208,7 @@ class SawtCollectorApp:
                             simulated=True,
                             signing_label=signing_label,
                             quality_status="pending",
-                            folder_structure=self._selected_folder_structure(),
+                            folder_structure=folder_structure,
                             on_sample=_on_sample,
                             on_malformed=_on_malformed,
                             on_semg_frame=_on_semg_frame,
@@ -1052,7 +1225,7 @@ class SawtCollectorApp:
                     stop_event=stop_event,
                     signing_label=signing_label,
                     quality_status="pending",
-                    folder_structure=self._selected_folder_structure(),
+                    folder_structure=folder_structure,
                     on_sample=_on_sample,
                     on_malformed=_on_malformed,
                     on_semg_frame=_on_semg_frame,
@@ -1175,19 +1348,83 @@ class SawtCollectorApp:
 
         elif msg.kind == "record_done":
             summary: CollectionSummary = msg.payload
-            self._last_session_dir = summary.session_dir
-            self._set_quality_badge("pending")
+            live, demo_root = self._end_live_session()
+            if demo_root is None:
+                self._last_session_dir = summary.session_dir
+                self._set_quality_badge("pending")
             self.status_var.set("Idle")
             self._set_controls_state(busy=False, recording=False)
             self._refresh_auto_take()
-            self._append_log(
-                f"Saved {summary.packets_received} IMU + {summary.semg_packets_received} sEMG packet(s) to {summary.session_dir} [PENDING REVIEW]"
-            )
+            if demo_root is None:
+                self._append_log(
+                    f"Saved {summary.packets_received} IMU + {summary.semg_packets_received} sEMG packet(s) to {summary.session_dir} [PENDING REVIEW]"
+                )
+            else:
+                self._append_log(
+                    f"Live demo: {summary.packets_received} IMU + {summary.semg_packets_received} sEMG packet(s) received, take not saved."
+                )
+            if live is not None:
+                threading.Thread(
+                    target=self._finish_live_take,
+                    args=(live, summary.session_dir, demo_root),
+                    daemon=True,
+                ).start()
 
         elif msg.kind == "error":
+            live, demo_root = self._end_live_session()
+            if live is not None:
+                threading.Thread(
+                    target=self._finish_live_take, args=(live, None, demo_root), daemon=True
+                ).start()
             self.status_var.set("Error")
             self._set_controls_state(busy=False, recording=False)
             self._append_log(f"ERROR: {msg.payload}")
+
+        elif msg.kind == "live_started":
+            started = msg.payload
+            self.sign_var.set("…")
+            self.sign_label.configure(fg=self._sign_fg)
+            self.sign_detail_var.set(
+                f"Sign in progress (started at {started.t_start - self._live_t0:.1f} s)"
+            )
+
+        elif msg.kind == "live_prediction":
+            pred = msg.payload
+            self.sign_var.set(pred.label + ("?" if pred.uncertain else ""))
+            self.sign_label.configure(fg="gray50" if pred.uncertain else self._sign_fg)
+            self.sign_detail_var.set(
+                f"{pred.confidence:.0%} confident"
+                + (" (uncertain)" if pred.uncertain else "")
+                + f" · {pred.duration_s:.1f} s sign at {pred.t_start - self._live_t0:.1f} s"
+            )
+            self._show_probabilities(pred.probabilities)
+            self._append_log(
+                f"Sign: {pred.label} {pred.confidence:.0%}"
+                + (" (uncertain)" if pred.uncertain else "")
+                + f" [{pred.t_start - self._live_t0:.1f}-{pred.t_end - self._live_t0:.1f} s,"
+                f" shown {pred.latency_s:.1f} s after it ended]"
+            )
+
+        elif msg.kind == "live_error":
+            self.sign_detail_var.set("Live recognition failed (see log)")
+            self._append_log(f"ERROR: Live recognition: {msg.payload}")
+
+        elif msg.kind == "live_take_done":
+            result, demo = msg.payload
+            what = "Demo take" if demo else "Whole take"
+            if isinstance(result, str):
+                self._append_log(f"{what} could not be classified: {result}")
+            elif result is not None:
+                note = "" if result.segment_found else " (no clear gesture found)"
+                self._append_log(
+                    f"{what} classified as {result.label} {result.confidence:.0%}{note}."
+                )
+
+    def _end_live_session(self) -> tuple[LiveInference | None, Path | None]:
+        live, demo_root = self._live_session, self._live_demo_dir
+        self._live_session = None
+        self._live_demo_dir = None
+        return live, demo_root
 
     def _poll_queue(self) -> None:
         while True:
@@ -1201,6 +1438,10 @@ class SawtCollectorApp:
     def _on_close(self) -> None:
         if self._is_recording:
             self.stop_recording()
+        if self._inference is not None:
+            self._inference.stop(timeout=0.5)
+        if self._live_demo_dir is not None:
+            shutil.rmtree(self._live_demo_dir, ignore_errors=True)
         self.root.destroy()
 
 
