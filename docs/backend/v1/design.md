@@ -3,7 +3,7 @@
 This document is the structural reference for Sawt's Phase 1 (`V1`) Spring Boot backend (`apps/api`): Vertical Slice package layout, endpoint-to-slice index, Flyway migrations (`V1`–`V8`), and the Phase 1 relational ERD and index specification.
 
 - **Architecture & security decisions, rationale, and flow diagrams (`§1`–`§10`):** [decisions-and-flows.md](decisions-and-flows.md)
-- **Visual design & ERD:** [v1-design.excalidraw](v1-design.excalidraw)
+- **Visual design & ERD:** [diagrams.excalidraw](diagrams.excalidraw)
 - **HTTP API contract (source of truth):** [contracts/openapi.yml](../../../contracts/openapi.yml)
 - **Implementation & verification tracker:** [checklist.md](checklist.md)
 
@@ -134,7 +134,7 @@ erDiagram
         uuid device_id "COMPOSITE UQ: uq_devices_user_device"
         varchar platform "android or ios"
         varchar name "Model label"
-        varchar push_token "FCM token for Phase 6"
+        varchar push_token "Optional push token (reserved)"
         timestamptz last_seen_at "Activity timestamp"
         timestamptz created_at "Registration timestamp"
     }

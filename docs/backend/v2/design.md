@@ -1,9 +1,9 @@
 # Backend V2: Design, Endpoints, and ERD (Phase 2)
 
-This document is the unified structural reference for Phase 2 (`com.sawt.sync`, `com.sawt.account`): endpoint-to-slice index, PowerSync integration, Flyway migrations (`V9`–`V15`), and the full PostgreSQL ERD after Phase 2.
+This document is the unified structural reference for Phase 2 (`com.sawt.sync`, `com.sawt.account`): endpoint-to-slice index, PowerSync integration, Flyway migrations (`V10`–`V18`), and the full PostgreSQL ERD after Phase 2.
 
 - **Techniques, decisions, and workflows:** [decisions-and-flows.md](decisions-and-flows.md)
-- **Visual design & ERD:** [v2-design.excalidraw](v2-design.excalidraw)
+- **Visual design & ERD:** [diagrams.excalidraw](diagrams.excalidraw)
 - **HTTP API contract (source of truth):** [contracts/openapi.yml](../../../contracts/openapi.yml)
 - **Implementation tracking:** [checklist.md](checklist.md)
 - **Phase 1 baseline:** [v1/design.md](../v1/design.md)
@@ -13,7 +13,7 @@ This document is the unified structural reference for Phase 2 (`com.sawt.sync`, 
 - [Backend V2: Design, Endpoints, and ERD (Phase 2)](#backend-v2-design-endpoints-and-erd-phase-2)
   - [Contents](#contents)
   - [1. API endpoints by slice](#1-api-endpoints-by-slice)
-  - [2. Migrations (`V9`–`V15`)](#2-migrations-v9v15)
+  - [2. Migrations (`V10`–`V18`)](#2-migrations-v10v18)
   - [3. Full schema (Phase 1 + Phase 2)](#3-full-schema-phase-1--phase-2)
   - [4. Detailed Constraints \& Indexes Specification (Phase 2 additions)](#4-detailed-constraints--indexes-specification-phase-2-additions)
     - [Synced tables: shared index pattern](#synced-tables-shared-index-pattern)
@@ -28,26 +28,26 @@ REST request/response shapes must be maintained in [contracts/openapi.yml](../..
 | :----- | :------------------------- | :-------- | :----- | :------ | :------------------------------------------------------------------------------------- |
 | POST   | `/api/v1/sync/upload`      | `sync`    | JWT    | `200`   | `400` validation, `401`, `403` foreign device/row, `404` entity, `413`, `422` limit, `429` |
 | GET    | `/.well-known/jwks.json`   | `auth`    | Public | `200`   | — (public keys for PowerSync JWT verification)                                         |
-| GET    | `/api/v1/me/export`        | `account` | JWT    | `200`   | `401`, `429`                                                                           |
-| DELETE | `/api/v1/users/me`         | `account` | JWT    | `204`   | `401` wrong password, `429`, `500` step failure (retryable)                            |
+| DELETE | `/api/v1/users/me`           | `account` | JWT    | `202`   | `401` wrong/missing password, `409` deletion already pending, `429`                            |
+| POST   | `/api/v1/auth/cancel-deletion` | `account` | Public | `200`   | `401` invalid credentials, `409` account not pending deletion, `429`                           |
 
-Error bodies use the V1 `ErrorResponse` envelope. New codes: `SYNC_ENTITY_NOT_FOUND`, `SYNC_BATCH_TOO_LARGE`, `SYNC_LIMIT_EXCEEDED`.
+Error bodies use the V1 `ErrorResponse` envelope. New codes: `SYNC_ENTITY_NOT_FOUND`, `SYNC_BATCH_TOO_LARGE`, `SYNC_LIMIT_EXCEEDED`, `ACCOUNT_PENDING_DELETION`.
 
-> Path note: the roadmap fixes `/api/v1/me/export` (under `/me`) and `DELETE /api/v1/users/me` (under `/users/me`). They are inconsistent with each other but are kept as written in the roadmap and V1's `/me` + `/users/me/*` precedent.
+## 2. Migrations (`V10`–`V18`)
 
-## 2. Migrations (`V9`–`V15`)
+Phase 1 used `V1`–`V9` (including `V9__create_processed_email_events_table.sql`). Phase 2 continues the Flyway numbering (the roadmap's "`V2`" is the phase label, not the migration number). Migrations are the source of truth once they exist.
 
-Phase 1 used `V1`–`V8`. Phase 2 continues the Flyway numbering (the roadmap's "`V2`" is the phase label, not the migration number). Migrations are the source of truth once they exist.
-
-| Migration | File                                       | Contents                                                          |
-| :-------- | :----------------------------------------- | :---------------------------------------------------------------- |
-| `V9`      | `V9__create_phrase_groups_table.sql`       | `phrase_groups` + indexes                                         |
-| `V10`     | `V10__create_favorite_phrases_table.sql`   | `favorite_phrases` + indexes                                      |
-| `V11`     | `V11__create_user_settings_table.sql`      | `user_settings` + indexes                                         |
-| `V12`     | `V12__create_emergency_config_table.sql`   | `emergency_config` + indexes                                      |
-| `V13`     | `V13__create_emergency_contacts_table.sql` | `emergency_contacts` + indexes                                    |
-| `V14`     | `V14__create_erasure_requests_table.sql`   | `erasure_requests` + indexes                                      |
-| `V15`     | `V15__add_user_id_to_event_outbox.sql`     | nullable `event_outbox.user_id` + partial index (erasure cleanup) |
+| Migration | File                                       | Contents                                                            |
+| :-------- | :----------------------------------------- | :------------------------------------------------------------------ |
+| `V10`     | `V10__create_phrase_groups_table.sql`      | `phrase_groups` + indexes                                           |
+| `V11`     | `V11__create_favorite_phrases_table.sql`   | `favorite_phrases` + indexes                                        |
+| `V12`     | `V12__create_user_settings_table.sql`      | `user_settings` + indexes                                           |
+| `V13`     | `V13__create_emergency_config_table.sql`   | `emergency_config` + indexes                                        |
+| `V14`     | `V14__create_emergency_contacts_table.sql` | `emergency_contacts` + indexes                                      |
+| `V15`     | `V15__create_powersync_publication.sql`    | `powersync` PostgreSQL logical replication publication              |
+| `V16`     | `V16__add_deletion_status_to_users.sql`    | `users.status` (`ACTIVE`/`PENDING_DELETION`), `delete_after` + idx  |
+| `V17`     | `V17__create_erasure_requests_table.sql`   | `erasure_requests` deletion ledger + indexes                        |
+| `V18`     | `V18__add_user_id_to_event_outbox.sql`     | nullable `event_outbox.user_id` + partial index (erasure cleanup)   |
 
 > **Postponed:** `calibration_hints` (per-armband sEMG gain/offset normalization) is deferred from Phase 2 and will be added in a later migration when armband calibration sync is scheduled.
 
@@ -78,6 +78,8 @@ erDiagram
         varchar google_sub UK "PARTIAL UQ IDX: idx_users_google_sub"
         boolean email_verified "Login requirement"
         timestamptz email_verified_at "Verification timestamp"
+        varchar status "NEW V16: ACTIVE or PENDING_DELETION"
+        timestamptz delete_after "NEW V16: grace period deadline (now + 30d), NULL when ACTIVE"
         timestamptz created_at "Audit timestamp"
         timestamptz updated_at "Audit timestamp"
     }
@@ -99,7 +101,7 @@ erDiagram
         uuid device_id "COMPOSITE UQ: uq_devices_user_device"
         varchar platform "android or ios"
         varchar name "Model label"
-        varchar push_token "FCM token for Phase 6"
+        varchar push_token "Optional push token (reserved)"
         timestamptz last_seen_at "Activity timestamp"
         timestamptz created_at "Registration timestamp"
     }
@@ -148,7 +150,7 @@ erDiagram
 
     event_outbox {
         uuid id PK "Event id (also consumer dedupe key)"
-        uuid user_id "NEW V15: nullable soft ref, PARTIAL IDX: idx_event_outbox_user_id"
+        uuid user_id "NEW V18: nullable soft ref, PARTIAL IDX: idx_event_outbox_user_id"
         varchar event_type "e.g. NotificationRequested"
         varchar routing_key "RabbitMQ routing key"
         text payload "JSON event body (nulled once SENT)"
@@ -158,6 +160,11 @@ erDiagram
         text last_error "Last relay failure"
         timestamptz created_at "Audit timestamp"
         timestamptz sent_at "Set when confirmed by broker"
+    }
+
+    processed_email_events {
+        uuid event_id PK "Event id (idempotent consumer key)"
+        timestamptz processed_at "IDX: idx_processed_email_events_processed_at"
     }
 
     phrase_groups {
@@ -177,7 +184,6 @@ erDiagram
         uuid user_id FK "FK -> users.id CASCADE, IDX: idx_favorite_phrases_user_id"
         uuid group_id "Soft ref -> phrase_groups.id, NULL = ungrouped"
         varchar text "Phrase, max 500"
-        boolean quick_call "F11 quick in-call phrase flag"
         int sort_order "Display order"
         timestamptz client_updated_at "LWW clock (client)"
         timestamptz deleted_at "Tombstone marker, NULL = live"
@@ -189,8 +195,6 @@ erDiagram
     user_settings {
         uuid id PK "Singleton PK: CHECK (id = user_id)"
         uuid user_id FK "FK -> users.id CASCADE, IDX: idx_user_settings_user_id"
-        boolean history_recording_enabled "F6 history toggle"
-        varchar storage_mode "TRANSLATED_ONLY or FULL_DIALOGUE"
         boolean haptics_enabled "Vibration feedback"
         jsonb preferences "Extensible prefs, max 4 KB"
         timestamptz client_updated_at "LWW clock (client)"
@@ -230,9 +234,11 @@ erDiagram
 
     erasure_requests {
         uuid id PK "Primary Key"
-        uuid user_ref "Erased user id, NO FK (must outlive user)"
-        varchar status "IN_PROGRESS, COMPLETED, FAILED"
-        jsonb steps "Per-step result e.g. postgres, s3 (Phase 5)"
+        uuid user_ref "Erased user id, NO FK (must outlive user; deletion ledger)"
+        varchar requested_by "USER or ADMIN"
+        varchar status "SCHEDULED, CANCELLED, IN_PROGRESS, COMPLETED, FAILED"
+        timestamptz delete_after "End of 30-day grace period"
+        jsonb steps "Per-step result e.g. outbox, session, postgres"
         text failure_reason "Set on FAILED"
         timestamptz requested_at "Request timestamp"
         timestamptz completed_at "Completion timestamp"
@@ -251,12 +257,12 @@ Every synced table (`phrase_groups`, `favorite_phrases`, `user_settings`, `emerg
 | :----------------- | :---------- | :----------------------- | :------------------ | :------------------------------------------------------------------------------------------------------------------------------------ |
 | `pk_<t>`           | Primary Key | `id`                     | UUID B-tree         | Single-column PK required by PowerSync; serves upload connector LWW lookups by `id`                                                   |
 | `fk_<t>_user`      | Foreign Key | `user_id` -> `users(id)` | `ON DELETE CASCADE` | Account erasure removes every synced row (live + tombstones) atomically                                                               |
-| `idx_<t>_user_id`  | Index       | `user_id`                | B-tree              | Serves PowerSync Sync Rules (`WHERE user_id = ...`), GDPR export, per-user live cap counts, and `ON DELETE CASCADE` without table scans |
+| `idx_<t>_user_id`  | Index       | `user_id`                | B-tree              | Serves PowerSync Sync Rules (`WHERE user_id = ...`), per-user live cap counts, and `ON DELETE CASCADE` without table scans |
 
 Why these and nothing more:
 
 - **Upload connector** looks up rows by `pk_<t>` (`id`) and verifies `row.user_id == jwtUserId` in application code.
-- **PowerSync Sync Rules**, **GDPR export**, **per-user cap checks**, and **cascade erasure** all query by `user_id` via `idx_<t>_user_id`.
+- **PowerSync Sync Rules**, **per-user cap checks**, and **cascade erasure** all query by `user_id` via `idx_<t>_user_id`.
 - **No `server_seq` column or cursor index:** PowerSync handles incremental replication and client checkpoints via PostgreSQL WAL.
 - **No tombstone purge index:** Tombstones are kept indefinitely for delete-vs-edit LWW safety (and purged on account erasure via `ON DELETE CASCADE`).
 - **No index on `client_updated_at`:** LWW compares it in memory against the row already fetched by `pk_<t>`.
@@ -266,19 +272,23 @@ Why these and nothing more:
 | Table                    | Constraint / Index              | Type          | Column(s)                 | Condition / Details                                                                                                              | Purpose                                                                           |
 | :----------------------- | :------------------------------ | :------------ | :------------------------ | :------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------- |
 | **`phrase_groups`**      | `ck_phrase_groups_name`         | Check         | `name`                    | `length(name) BETWEEN 1 AND 80`                                                                                                  | Input bound                                                                       |
-| **`favorite_phrases`**   | `idx_favorite_phrases_group`    | Index         | `(user_id, group_id)`     | Partial: `WHERE group_id IS NOT NULL`                                                                                            | Export grouping and optional server-side filtering. No FK (see notes)             |
+| **`favorite_phrases`**   | `idx_favorite_phrases_group`    | Index         | `(user_id, group_id)`     | Partial: `WHERE group_id IS NOT NULL`                                                                                            | Optional server-side group filtering. No FK (see notes)                           |
 |                          | `ck_favorite_phrases_text`      | Check         | `text`                    | `length(text) BETWEEN 1 AND 500`                                                                                                 | Input bound                                                                       |
 | **`user_settings`**      | `ck_user_settings_singleton`    | Check         | `id, user_id`             | `id = user_id`                                                                                                                   | At most one settings row per user, deterministic offline across devices           |
-|                          | `ck_user_settings_storage_mode` | Check         | `storage_mode`            | `IN ('TRANSLATED_ONLY','FULL_DIALOGUE')`                                                                                         | Closed value set                                                                  |
 |                          | `ck_user_settings_prefs_size`   | Check         | `preferences`             | `pg_column_size(preferences) <= 4096`                                                                                            | Bound the free-form blob                                                          |
 | **`emergency_config`**   | `ck_emergency_config_singleton` | Check         | `id, user_id`             | `id = user_id`                                                                                                                   | Same singleton rule                                                               |
 |                          | `ck_emergency_config_countdown` | Check         | `countdown_seconds`       | `BETWEEN 3 AND 30`                                                                                                               | Matches F7 cancel countdown                                                       |
 | **`emergency_contacts`** | `ck_emergency_contacts_live`    | Check         | `name, phone, deleted_at` | `(deleted_at IS NULL AND name IS NOT NULL AND phone IS NOT NULL) OR (deleted_at IS NOT NULL AND name IS NULL AND phone IS NULL)` | Live rows must carry name and phone; tombstones carry none (zero PII retained)    |
-| **`erasure_requests`**   | `pk_erasure_requests`           | Primary Key   | `id`                      | UUID B-tree                                                                                                                      | Unique request identifier                                                         |
-|                          | `idx_erasure_requests_user_ref` | Index         | `user_ref`                | B-tree                                                                                                                           | Look up whether a deletion for a given former user was recorded                   |
-|                          | `idx_erasure_requests_status`   | Partial Index | `(status, requested_at)`  | `WHERE status <> 'COMPLETED'`                                                                                                    | Find stuck or failed erasures for retry/alerting. Excludes the common case        |
-|                          | `ck_erasure_requests_status`    | Check         | `status`                  | `IN ('IN_PROGRESS','COMPLETED','FAILED')`                                                                                        | Closed value set                                                                  |
-| **`event_outbox`** (V15) | `idx_event_outbox_user_id`      | Partial Index | `user_id`                 | `WHERE user_id IS NOT NULL AND status = 'PENDING'`                                                                               | Erasure cancels a user's still-pending notification emails                        |
+| **`users`** (V16)        | `ck_users_status`               | Check         | `status`                  | `IN ('ACTIVE','PENDING_DELETION')`                                                                                               | Closed lifecycle state set                                                        |
+|                          | `ck_users_delete_after`         | Check         | `status, delete_after`    | `(status = 'ACTIVE' AND delete_after IS NULL) OR (status = 'PENDING_DELETION' AND delete_after IS NOT NULL)`                     | Enforces grace-period deadline iff pending deletion                               |
+|                          | `idx_users_pending_deletion`    | Partial Index | `delete_after`            | `WHERE status = 'PENDING_DELETION'`                                                                                              | Fast batched selection of due accounts by `AccountErasurePurgeJob`                |
+| **`erasure_requests`** (V17) | `pk_erasure_requests`       | Primary Key   | `id`                      | UUID B-tree                                                                                                                      | Unique request identifier                                                         |
+|                          | `idx_erasure_requests_user_ref` | Index         | `user_ref`                | B-tree                                                                                                                           | Look up deletion ledger entries (GDPR proof & post-restore replay)                |
+|                          | `uq_erasure_requests_active`    | Unique Index  | `user_ref`                | Partial: `WHERE status IN ('SCHEDULED','IN_PROGRESS')`                                                                           | Prevents concurrent duplicate erasure requests (`409 Conflict`)                   |
+|                          | `idx_erasure_requests_status`   | Partial Index | `(status, requested_at)`  | `WHERE status IN ('SCHEDULED','IN_PROGRESS','FAILED')`                                                                           | Find due, stuck, or failed erasures for scheduled purge / retry / alerting        |
+|                          | `ck_erasure_requests_status`    | Check         | `status`                  | `IN ('SCHEDULED','CANCELLED','IN_PROGRESS','COMPLETED','FAILED')`                                                                | Closed value set                                                                  |
+|                          | `ck_erasure_requests_actor`     | Check         | `requested_by`            | `IN ('USER','ADMIN')`                                                                                                            | Records whether owner or admin initiated deletion                                 |
+| **`event_outbox`** (V18) | `idx_event_outbox_user_id`      | Partial Index | `user_id`                 | `WHERE user_id IS NOT NULL AND status = 'PENDING'`                                                                               | Erasure cancels a user's still-pending notification emails                        |
 
 ## 5. PowerSync Sync Rules & Schema Notes
 
@@ -299,7 +309,8 @@ bucket_definitions:
 - **No FK from `favorite_phrases.group_id` to `phrase_groups`.** Offline devices may upload in arbitrary order and a group may be tombstoned while favorites still point at it. A hard FK would reject valid uploads. The client treats a missing or deleted group as "ungrouped".
 - **Tombstones & indefinite retention.** A delete sets `deleted_at = server_now` and updates `client_updated_at`. PowerSync's `AND deleted_at IS NULL` Sync Rule removes the row from all client devices automatically, while PostgreSQL retains the tombstone indefinitely to block stale offline edits from resurrecting deleted rows. `emergency_contacts` immediately nulls `name` and `phone` (`ck_emergency_contacts_live`). A later write with a strictly newer `client_updated_at` resurrects a tombstoned row (clears `deleted_at`).
 - **`emergency_contacts` storage.** Stored as standard `VARCHAR` columns protected by TLS in transit and database disk encryption at rest (matching `users` and `user_profiles`), with `ck_emergency_contacts_live` guaranteeing that tombstoned contacts retain zero PII.
-- **`erasure_requests` has no FK to `users`.** The record must outlive the deleted user. It stores only an opaque `user_ref` UUID: no email, name, or IP. It is not itself personal data once the user row is gone and is kept as proof of erasure.
+- **`users` email uniqueness during grace period (V16).** `uq_users_email` remains active while a user is `PENDING_DELETION` so nobody else can register the email and collide with the login-to-cancel flow during the 30-day window. Once `AccountErasurePurgeJob` hard-deletes the `users` row, the email is freed automatically.
+- **`erasure_requests` has no FK to `users` (V17).** The record must outlive the deleted user. It stores only an opaque `user_ref` UUID, `requested_by`, `status`, and timestamps—zero PII (no email, name, or IP). Completed rows serve as Sawt's **deletion ledger** (both GDPR proof and a replay list after any database backup restore so erased users are never resurrected).
 - **`audit_log.user_id` is `ON DELETE SET NULL`** (V1). Erasure therefore leaves anonymized audit rows until the 90-day retention purge. An `ACCOUNT_ERASED` event is written with `user_id` NULL and `metadata.erasure_request_id`.
-- **`event_outbox.user_id`** (V15, nullable, no FK) lets erasure cancel `PENDING` rows that would still email the deleted user and null their payloads. Existing rows keep `NULL`; V1 event writers set it going forward.
-- **Cascade coverage.** Every user-owned table references `users(id)` with `ON DELETE CASCADE`. Deleting the `users` row removes `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, and all five synced tables (both live rows and tombstones). Phase 5 adds its tables and S3/R2 prefixes as extra erasure steps; the `steps` JSON in `erasure_requests` is designed to record them.
+- **`event_outbox.user_id`** (V18, nullable, no FK) lets erasure cancel `PENDING` rows that would still email the deleted user and null their payloads. Existing rows keep `NULL`; V1 event publishers must populate `NotificationRequested.userId` going forward.
+- **Cascade coverage.** Every user-owned table references `users(id)` with `ON DELETE CASCADE`. Deleting the `users` row removes `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, and all five synced tables (both live rows and tombstones). The `steps` JSON in `erasure_requests` records each `ErasureStep` outcome.

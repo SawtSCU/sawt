@@ -67,9 +67,9 @@ The root Gradle wrapper manages all subprojects:
 task build          # Build API + Android debug APK
 task test           # Run all unit tests
 task lint           # Run linters and checks
-task compose        # Start Postgres + Redis + API in Docker
-task infra          # Start only Postgres + Redis
-task dev            # Start Postgres + Redis and run API locally
+task compose        # Start Postgres + Redis + Mailpit + RabbitMQ + API in Docker
+task infra          # Start only Postgres + Redis + Mailpit + RabbitMQ
+task dev            # Start Postgres + Redis + Mailpit + RabbitMQ and run API locally
 task api:docker     # Build API container image (sawt-api:dev)
 task android:docker # Build Android APK via Docker (zero host dependencies)
 ```

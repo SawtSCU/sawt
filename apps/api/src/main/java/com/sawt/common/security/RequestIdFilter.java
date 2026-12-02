@@ -39,7 +39,7 @@ public class RequestIdFilter extends OncePerRequestFilter {
         // Reuse client-supplied request ID or generate a compact 8-character unique identifier
         String requestId = request.getHeader(REQUEST_ID_HEADER);
         if (requestId == null || requestId.isBlank()) {
-            requestId = UUID.randomUUID().toString().substring(0, 8);
+            requestId = generateId();
         }
 
         MDC.put(MDC_KEY, requestId);
@@ -61,6 +61,10 @@ public class RequestIdFilter extends OncePerRequestFilter {
      */
     public static String getCurrentRequestId() {
         String id = MDC.get(MDC_KEY);
-        return id != null ? id : UUID.randomUUID().toString().substring(0, 8);
+        return id != null ? id : generateId();
+    }
+
+    private static String generateId() {
+        return UUID.randomUUID().toString().substring(0, 8);
     }
 }
