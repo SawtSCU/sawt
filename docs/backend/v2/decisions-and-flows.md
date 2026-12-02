@@ -15,7 +15,7 @@ This document is the engineering rationale and Graduation Project (GP) defense r
 - [4. Upload Connector Validation, Soft References & Resource Caps](#4-upload-connector-validation-soft-references--resource-caps)
 - [5. Tombstones for Delete-vs-Edit LWW & Indefinite Server Retention](#5-tombstones-for-delete-vs-edit-lww--indefinite-server-retention)
 - [6. Emergency Contacts Storage & Immediate Tombstone PII Hygiene](#6-emergency-contacts-storage--immediate-tombstone-pii-hygiene)
-- [7. GDPR Data Portability (Streaming Export) & Staged Account Erasure Pipeline](#7-gdpr-data-portability-streaming-export--staged-account-erasure-pipeline)
+- [7. Staged Account Erasure Pipeline](#7-staged-account-erasure-pipeline)
 - [8. End-to-End Multi-Device Convergence & Verification](#8-end-to-end-multi-device-convergence--verification)
 - [9. References](#9-references)
 
@@ -48,7 +48,7 @@ Sawt is an assistive communication and emergency safety system for Deaf and spee
   - If two offline devices both initialized `user_settings` with random UUIDs, the user would end up with two conflicting settings rows.
   - Enforcing `CONSTRAINT ck_user_settings_singleton CHECK (id = user_id)` (and the same for `emergency_config`) guarantees every device belonging to the same user deterministically upserts the exact same row offline while remaining globally unique across all users in a single-column `id` primary key.
 - **User Isolation & Indexing (`user_id` + Upload Connector Ownership Check):**
-  - Every synced table carries `user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE` with a B-tree index `idx_<t>_user_id (user_id)` (serving PowerSync sync rules, GDPR export, and `ON DELETE CASCADE`).
+  - Every synced table carries `user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE` with a B-tree index `idx_<t>_user_id (user_id)` (serving PowerSync sync rules, per-user cap checks, and `ON DELETE CASCADE`).
   - The Spring Boot upload connector extracts `jwtUserId` exclusively from the verified Access JWT `sub` claim (never trusting `user_id` from the request body). If an upload references an existing `id` owned by a different user (`row.user_id != jwtUserId`), the connector rejects it with `403 Forbidden` without mutating or leaking the row.
 
 ### 1.4 Alternatives Considered & Why Rejected
@@ -114,7 +114,7 @@ flowchart TD
 
 ### 2.5 Trade-offs & Defense Q&A
 
-- **Whole-Record LWW vs. Field-Level Merge:** Because LWW operates at the row level, if Device A toggles `haptics_enabled = false` offline at `10:01` and Device B toggles `history_recording_enabled = false` offline at `10:02` in `user_settings`, Device B's whole row wins at `10:02`. This is an explicit simplicity trade-off for Phase 2; if independent toggling becomes frequent, settings can be decomposed into per-key rows without changing the sync protocol.
+- **Whole-Record LWW vs. Field-Level Merge:** Because LWW operates at the row level, if Device A toggles `haptics_enabled = false` offline at `10:01` and Device B updates `preferences` offline at `10:02` in `user_settings`, Device B's whole row wins at `10:02`. This is an explicit simplicity trade-off for Phase 2; if independent toggling becomes frequent, settings can be decomposed into per-key rows without changing the sync protocol.
 
 ### 2.6 References
 
@@ -185,7 +185,7 @@ sequenceDiagram
 ### 3.5 Trade-offs
 
 - **PowerSync Service Dependency:** Adds PowerSync (managed cloud or self-hosted container) plus Postgres `wal_level = logical` to the deployment topology.
-- **Beta Room Integration:** Requires strict initialization ordering (Room creates schema before PowerSync starts) and verification with SQLCipher on Android.
+- **Beta Room Integration:** Requires strict initialization ordering (Room creates schema before PowerSync starts).
 
 ---
 
@@ -265,7 +265,7 @@ sequenceDiagram
 
 ### 6.1 Problem & Context in Sawt
 
-`emergency_contacts` stores the names and phone numbers of family members or caregivers who receive emergency SOS alerts (`F7`). The Android app syncs these contacts into its local encrypted Room database so it can dispatch silent emergency SMS even without internet access, and `GET /api/v1/me/export` includes them in the user's GDPR data export.
+`emergency_contacts` stores the names and phone numbers of family members or caregivers who receive emergency SOS alerts (`F7`). The Android app syncs these contacts into its local Room database so it can dispatch silent emergency SMS even without internet access.
 
 ### 6.2 Our Decision & Handling Techniques
 
@@ -278,40 +278,26 @@ sequenceDiagram
 ### 6.3 Alternatives Considered & Why Rejected
 
 - **Application-Layer AES-256-GCM + AAD Binding:** Evaluated and deferred to avoid key-management and DB-debugging overhead for an MVP when TLS + disk encryption at rest + immediate tombstone PII nulling already satisfy the data-protection requirements.
-- **Client-Side End-to-End Encryption (E2EE) for Contacts:** Used in Phase 5 for conversation history backups (`backups/`), but rejected for emergency contacts because `GET /api/v1/me/export` must assemble a human-readable GDPR JSON export on the server.
 
 ---
 
-## 7. GDPR Data Portability (Streaming Export) & Staged Account Erasure Pipeline
+## 7. Staged Account Erasure Pipeline
 
 ### 7.1 What It Is
 
-Modern data-protection regulations (GDPR Articles 17 & 20, Egyptian Personal Data Protection Law No. 151 of 2020) grant users two fundamental rights:
-
-1. **Right to Data Portability (`GET /api/v1/me/export`):** Receive a structured, machine-readable copy of all personal data held by the service.
-2. **Right to Erasure / "Right to be Forgotten" (`DELETE /api/v1/users/me`):** Permanently purge the user's account and personal data across all storage engines, while leaving a non-identifying operational proof that the erasure request was fulfilled.
+Modern data-protection regulations (GDPR Article 17, Egyptian Personal Data Protection Law No. 151 of 2020) grant users the **Right to Erasure / "Right to be Forgotten" (`DELETE /api/v1/users/me`)**: permanently purging the user's account and personal data across all storage engines, while leaving a non-identifying operational proof that the erasure request was fulfilled.
 
 ### 7.2 Problem & Context in Sawt
 
-Because Sawt uses **Vertical Slice Architecture**, `com.sawt.account` must not directly import the package-private JPA repositories of `com.sawt.user`, `com.sawt.auth`, `com.sawt.sync`, or future Phase 5 `com.sawt.backup`. At the same time, account deletion spans multiple resources (cancelling pending outbox emails, revoking sessions, deleting PostgreSQL tables, and in Phase 5 deleting S3/R2 object storage). If step 3 fails halfway through, the system must record the failure and allow safe, idempotent retry.
+Because Sawt uses **Vertical Slice Architecture**, `com.sawt.account` must not directly import the package-private JPA repositories of `com.sawt.user`, `com.sawt.auth`, or `com.sawt.sync`. At the same time, account deletion spans multiple resources (cancelling pending outbox emails, revoking sessions, and deleting PostgreSQL tables). If a step fails halfway through, the system must record the failure and allow safe, idempotent retry.
 
 ### 7.3 Our Decision & Handling Techniques
 
-#### A. Open-Closed Cross-Slice SPI (`ExportContributor` & `ErasureStep`)
+#### A. Open-Closed Cross-Slice SPI (`ErasureStep`)
 
-- `com.sawt.account.spi` defines two Spring interfaces:
-  - `ExportContributor`: Implemented by `user`, `sync`, and `audit` slices to contribute their section to the JSON export stream without breaking slice encapsulation.
-  - `ErasureStep` (ordered via `@Order`): Each slice/storage layer registers an idempotent deletion step. Adding Phase 5 S3/R2 backup deletion later requires only adding a new `S3BackupErasureStep` bean—zero changes to `ErasureService` (**Open-Closed Principle**).
+- `com.sawt.account.spi` defines the `ErasureStep` Spring interface (ordered via `@Order`): each slice/storage layer registers an idempotent deletion step. Adding new storage cleanup later requires only adding a new `ErasureStep` bean—zero changes to `ErasureService` (**Open-Closed Principle**).
 
-#### B. Data Export Security (`GET /api/v1/me/export`) *(Postponed from Phase 2)*
-
-> **Postponed:** `GET /api/v1/me/export` and the `ExportContributor` SPI are deferred from Phase 2 implementation (see [backend-roadmap.md](../backend-roadmap.md) and [checklist.md](checklist.md)); the design below is preserved for Phase 5.
-
-- **Included:** User profile, language preferences, setup progress, registered devices (excluding FCM `push_token`), live synced records (`deleted_at IS NULL`, including emergency contacts), and the user's retained `audit_log` entries.
-- **Strictly Excluded:** `password_hash`, `google_sub`, `refresh_tokens`, `one_time_tokens`, `push_token`, `event_outbox`, and deleted tombstones.
-- **Response Hardening:** Streamed as `application/json` with `Content-Disposition: attachment` and `Cache-Control: no-store` so shared proxies or browsers never cache exported PII. Records an `EXPORT_REQUESTED` audit event; rate-limited to **3 requests/hour**.
-
-#### C. Hybrid Account Erasure Pipeline (30-Day Grace Period + Scheduled Purge Job)
+#### B. Hybrid Account Erasure Pipeline (30-Day Grace Period + Scheduled Purge Job)
 
 Sawt uses a **hybrid deletion model**: `DELETE /api/v1/users/me` immediately locks the account, revokes all sessions, and schedules hard deletion after a **30-day grace period** (`PENDING_DELETION`); a background worker (`AccountErasurePurgeJob`) executes the irreversible hard-delete once the grace period expires (satisfying GDPR's 30-day erasure window while protecting users from accidental or malicious single-click loss).
 
@@ -323,10 +309,9 @@ Sawt uses a **hybrid deletion model**: `DELETE /api/v1/users/me` immediately loc
 | **PostgreSQL (`audit_log`)** | Security events (`ip_address`, `user_agent`, redacted `metadata`) | `ON DELETE SET NULL` on `user_id`; anonymized rows retained for 90 days until `AuditRetentionJob` purges them. |
 | **PostgreSQL (`event_outbox`)** | Pending verification/reset email payloads | `PENDING` rows marked `DEAD` and `payload` nulled immediately on request and again during purge (`V18` `idx_event_outbox_user_id`). |
 | **PostgreSQL (`erasure_requests`)** | Opaque `user_ref`, `requested_by`, `status`, `steps`, timestamps (zero PII) | **Deletion Ledger** (`V17`, no FK). Survives hard-delete as GDPR proof and is re-applied after any DB backup restore so erased users are never resurrected. |
-| **PowerSync + Android Room** | Synced tables + local SQLCipher DB & Keystore tokens | `PENDING_DELETION` accounts are blocked from syncing/refreshing tokens; on purge, WAL deletes clear synced rows and clients wipe local Room DB & Keystore on `401`. |
+| **PowerSync + Android Room** | Synced tables + local Room DB & Keystore tokens | `PENDING_DELETION` accounts are blocked from syncing/refreshing tokens; on purge, WAL deletes clear synced rows and clients wipe local Room DB & Keystore on `401`. |
 | **Redis** | Future per-user caches / rate-limit state | Plug in `RedisErasureStep` via `ErasureStep` SPI whenever per-user Redis keys are introduced. |
 | **RabbitMQ / SMTP** | In-flight emails + deletion lifecycle notifications | Pending outbox emails cancelled; `(email, locale)` captured in memory before hard-delete to send the final confirmation email without storing PII in the ledger. |
-| **Phase 5 S3 / R2** | E2EE conversation backups & consent/training blobs | Plug in `S3BackupErasureStep` (`@Order(50)`) via `ErasureStep` SPI before `PostgresUserErasureStep`. |
 
 ##### Phase A — Deletion Request (`DELETE /api/v1/users/me` → `202 Accepted`)
 
@@ -356,7 +341,7 @@ Sawt uses a **hybrid deletion model**: `DELETE /api/v1/users/me` immediately loc
    - Marks `erasure_requests.status = 'IN_PROGRESS'` (`REQUIRES_NEW`).
    - **Step 1 — `OutboxErasureStep` (`@Order(10)`):** Cancels any remaining `PENDING` `event_outbox` rows and nulls payloads. *(Accepted trade-off: messages already claimed by `OutboxRelay` or queued in RabbitMQ may complete in-flight.)*
    - **Step 2 — `SessionRevocationErasureStep` (`@Order(20)`):** Ensures all `refresh_tokens` are revoked.
-   - *(Future external steps—e.g. `RedisErasureStep` or Phase 5 `S3BackupErasureStep` at `@Order(50)`—run here while the `users` row still exists.)*
+   - *(Future external steps—e.g. `RedisErasureStep` at `@Order(50)`—run here while the `users` row still exists.)*
    - **Step 3 (Always Last) — `PostgresUserErasureStep` (`@Order(1000)`):** Deletes the `users` row; `ON DELETE CASCADE` atomically purges all Phase 1 & Phase 2 user-owned tables (live + tombstones), while `audit_log.user_id` becomes `NULL` (`ON DELETE SET NULL`).
 4. **Completion, Final Email & Failure Recovery:**
    - **On success:** Updates `erasure_requests` to `status = 'COMPLETED'`, `completed_at = now()`, writes an anonymized `ACCOUNT_ERASED` audit event (`user_id = NULL`, `metadata.erasure_request_id`), and enqueues the final *"Your Sawt account has been permanently deleted"* confirmation email (with `user_id = NULL`).
@@ -369,7 +354,7 @@ sequenceDiagram
     participant U as User (Client)
     participant API as AccountController / ErasureService
     participant Job as AccountErasurePurgeJob
-    participant Steps as ErasureStep Pipeline (Outbox -> Session -> S3 -> Postgres)
+    participant Steps as ErasureStep Pipeline (Outbox -> Session -> Postgres)
     participant DB as PostgreSQL
 
     rect rgb(248, 250, 252)
@@ -400,7 +385,7 @@ sequenceDiagram
         Note over Job,DB: Phase C - Scheduled Hard-Delete Purge (after delete_after)
         Job->>DB: Claim batch (status = PENDING_DELETION AND delete_after <= now() FOR UPDATE SKIP LOCKED LIMIT 50)
         Job->>DB: Read (email, locale) in memory; [REQUIRES_NEW] erasure_requests = IN_PROGRESS
-        Job->>Steps: Run ordered idempotent steps (Outbox @10 -> Session @20 -> [S3 @50] -> Postgres @1000)
+        Job->>Steps: Run ordered idempotent steps (Outbox @10 -> Session @20 -> Postgres @1000)
         Steps->>DB: DELETE FROM users WHERE id = userId (ON DELETE CASCADE; audit_log.user_id = NULL)
         Job->>DB: [REQUIRES_NEW] erasure_requests = COMPLETED; log ACCOUNT_ERASED (user_id = NULL)
         Job->>DB: Enqueue final "Account Permanently Deleted" confirmation email
@@ -410,7 +395,7 @@ sequenceDiagram
 ### 7.4 Alternatives Considered & Why Rejected
 
 - **Soft-Deleting `users` Forever Without Hard Purge:** Violates GDPR Right to Erasure if personal data remains indefinitely in primary tables.
-- **Immediate Hard-Delete Without a Grace Period:** Leaves zero recovery path for accidental or coerced deletion, increases mid-erasure race complexity across devices, and risks synchronous HTTP timeouts once Phase 5 S3/R2 object cleanup is added.
+- **Immediate Hard-Delete Without a Grace Period:** Leaves zero recovery path for accidental or coerced deletion, increases mid-erasure race complexity across devices, and risks synchronous HTTP timeouts on multi-step cleanup.
 - **Hard-Deleting Everything Without an `erasure_requests` Ledger:** Leaves zero audit proof if a former user or regulator asks whether an erasure request was completed, no state to track multi-store cleanup, and no deletion ledger to re-apply after a database backup restore.
 
 ---

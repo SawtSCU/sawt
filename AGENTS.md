@@ -84,10 +84,9 @@ The Spring Boot API (`apps/api`) strictly adheres to **Vertical Slice Architectu
   - `com.sawt.auth`: Authentication, token issuance/rotation, password management, email verification.
   - `com.sawt.user`: User profiles, device registration, onboarding progression, and account state.
   - `com.sawt.sync`: Local-first sync engine, tombstones, and conflict resolution (Phase 2).
+  - `com.sawt.account`: Staged account erasure (Phase 2).
   - `com.sawt.translation`: Streaming translation gRPC gateway, session management, and metrics (Phase 3).
-  - `com.sawt.speech`: Speech-to-Text and Text-to-Speech endpoints (Phase 4).
-  - `com.sawt.backup`: E2EE encrypted backups and consent management (Phase 5).
-  - `com.sawt.dictionary`: Sign dictionary and video delivery (Phase 6).
+  - `com.sawt.speech`: Speech-to-Text, Text-to-Speech, and model manifest endpoints (Phase 4).
 - **Shared Infrastructure (`com.sawt.common`)**: Reserved strictly for cross-cutting technical concerns and shared kernels:
   - `com.sawt.common.security`: Spring Security configuration, JWT issuance/validation, Argon2id password encoding, Bucket4j rate limiting, request ID filter, token hashing.
   - `com.sawt.common.exception`: Global exception handler (`@ControllerAdvice`), `ApiException`, standardized `ErrorResponse` envelope.

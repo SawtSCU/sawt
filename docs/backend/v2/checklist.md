@@ -1,6 +1,6 @@
 # Backend V2 Checklist
 
-Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design & Schema: [design.md](design.md) · Visual: [v2-design.excalidraw](v2-design.excalidraw) · OpenAPI: [contracts/openapi.yml](../../../contracts/openapi.yml)
+Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design & Schema: [design.md](design.md) · Visual: [diagrams.excalidraw](diagrams.excalidraw) · OpenAPI: [contracts/openapi.yml](../../../contracts/openapi.yml)
 
 - [ ] **Settle the Phase 2 contract and architectural decisions**
   - [x] Choose **PowerSync** for download streaming, checkpoints, and new-device bootstrap, paired with a Spring Boot upload connector ([decisions-and-flows.md §3](decisions-and-flows.md#3-powersync-replication-sync-rules--custom-jwtjwks-auth)).
@@ -9,7 +9,7 @@ Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design &
   - [x] Define atomic upload batch limits (100 ops / 256 KB), soft `group_id` reference, device ownership check, and per-user live record caps ([decisions-and-flows.md §4](decisions-and-flows.md#4-upload-connector-validation-soft-references--resource-caps)).
   - [x] Retain tombstones indefinitely in PostgreSQL for delete-vs-edit LWW protection (no purge job), filter `AND deleted_at IS NULL` in PowerSync Sync Rules, and immediately null `emergency_contacts` `name`/`phone` on tombstone (`ck_emergency_contacts_live`) ([decisions-and-flows.md §5–6](decisions-and-flows.md#5-tombstones-for-delete-vs-edit-lww--indefinite-server-retention)).
   - [x] Keep Phase 1 Spring Security + JWT auth (`com.sawt.auth`) and expose a PowerSync-compatible JWKS/token bridge ([decisions-and-flows.md §3.3](decisions-and-flows.md#33-our-decision--handling-techniques)).
-  - [x] Define staged account erasure (`ErasureStep`) with password re-authentication; streaming GDPR export (`ExportContributor`) design captured and postponed from Phase 2 ([decisions-and-flows.md §7](decisions-and-flows.md#7-gdpr-data-portability-streaming-export--staged-account-erasure-pipeline)).
+  - [x] Define staged account erasure (`ErasureStep`) with password re-authentication ([decisions-and-flows.md §7](decisions-and-flows.md#7-staged-account-erasure-pipeline)).
   - [ ] Confirm PowerSync Room initialization order (Room schema before PowerSync start) and upload batch format with the mobile team ([decisions-and-flows.md §8.1](decisions-and-flows.md#81-client-sync-lifecycle-android-room--powersync)).
   - [ ] Decide Google-only account deletion re-authentication (deferred with Google sign-in).
 
@@ -56,8 +56,7 @@ Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design &
 
 - [ ] **Postponed from Phase 2 (Deferred)**
   - [ ] _(Postponed)_ Migrate `calibration_hints` table (per-armband sEMG `channel_gains[8]`, `channel_offsets[8]`, `quality`, `calibrated_at`).
-  - [ ] _(Postponed)_ Implement `calibration-hints` sync handler and include `calibrationHints` in `GET /api/v1/me/export`.
-  - [ ] _(Postponed)_ Implement GDPR streaming export (`GET /api/v1/me/export`): `ExportContributor` SPI, `ExportService` + `user`/`sync`/`audit` contributors (`Cache-Control: no-store`), `EXPORT_REQUESTED` audit event, per-user rate limit (`3/hr`), `SecurityConfig` whitelist, OpenAPI contract, and export verification tests (all permitted data + zero secrets).
+  - [ ] _(Postponed)_ Implement `calibration-hints` sync handler.
 
 ## Phase 2 Completion Criteria
 

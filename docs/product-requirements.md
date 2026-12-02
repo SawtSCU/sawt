@@ -110,24 +110,18 @@ Online, a server speech-to-text model on the GPU worker gives the best accuracy 
 - Vibrate with distinct haptic feedback when a reply arrives.
 - Warn when audio quality or recognition confidence is too low to trust.
 
-### F6. Conversation history, storage preferences, and favorites
+### F6. Conversation history and favorites
 
-**What it is.** Every translated sentence and hearing partner reply can be viewed in a responsive, chat-style conversation interface grouped by date and searchable. The user has granular control over what gets saved and how long it remains:
-
-- **History recording toggle:** Allows users to pause or resume recording conversation history at any time.
-- **Storage content preferences:** Users choose between storing "Translated text only" (recommended privacy default) or "Full conversation dialogue" (both Deaf user translations and hearing partner replies).
-- **Transcript export:** Conversations can be exported individually or in bulk as formatted plain text (`.txt`) transcripts or styled print-ready documents (`.pdf`).
+**What it is.** Every translated sentence and hearing partner reply can be viewed in a responsive, chat-style conversation interface grouped by date and searchable. Users can permanently hard-delete any message from local storage on the spot.
 
 Favorite phrases are sentences the user says often, such as “Please write it down, I am Deaf” or “I want to book an appointment”. They are grouped (doctor, bank, transport, work) and spoken with one tap, with no signing and no server. Favorites and history work fully offline, acting as a safety net when translation is unavailable.
 
-**Scenario.** Karim opens his conversation history to review his doctor's advice. He exports a `.pdf` transcript to save with his medical records, uses quick search to locate an older note, and deletes an accidental entry, which is permanently erased on the spot. Later at the pharmacy, he uses his offline favorite phrases to request his prescription with one tap.
+**Scenario.** Karim opens his conversation history to review his doctor's advice, uses quick search to locate an older note, and deletes an accidental entry, which is permanently erased on the spot. Later at the pharmacy, he uses his offline favorite phrases to request his prescription with one tap.
 
 **Key requirements**
 
-- Store conversations locally in encrypted Room database (SQLCipher AES-256) with date grouping, real-time search, and optional biometric/PIN lock.
-- Toggle history recording on/off and select storage mode (translated text only vs. full dialogue).
-- Immediately and permanently hard-delete messages from encrypted local storage with no leftover trace.
-- Provide single and bulk transcript export as formatted `.txt` and printable `.pdf`.
+- Store conversations locally in a Room database with date grouping and real-time search.
+- Immediately and permanently hard-delete messages from local storage with no leftover trace.
 - Create, categorize, and speak favorite phrases with one tap fully offline.
 
 ### F7. Emergency gesture
@@ -146,7 +140,7 @@ False alarms are the main risk. The gesture must be unusual enough not to happen
 
 ### F8. Offline mode
 
-**What it is.** Offline mode keeps the app useful with no connection or when server streaming latency exceeds the threshold (~3 seconds). It has two levels. On a capable phone, the small on-device streaming model translates a limited set of phrases, and a local speech recognizer handles replies where it is good enough. On a weak phone, or when the small model is too slow, the app runs with no model at all and offers F6 (history and favorites), F7 (emergency) and the downloaded dictionary.
+**What it is.** Offline mode keeps the app useful with no connection or when server streaming latency exceeds the threshold (~3 seconds). It has two levels. On a capable phone, the small on-device streaming model translates a limited set of phrases, and a local speech recognizer handles replies where it is good enough. On a weak phone, or when the small model is too slow, the app runs with no model at all and offers F6 (history and favorites) and F7 (emergency).
 
 On first launch the app tests the phone (memory, speed on a sample input) and chooses a level. The app always tells the user which mode it is in and that offline accuracy and vocabulary are limited. If the connection drops or times out during a sentence, the app displays a clear banner and switches modes gracefully instead of failing silently.
 
@@ -159,56 +153,6 @@ On first launch the app tests the phone (memory, speed on a sample input) and ch
 - Show the current mode and its limits clearly.
 - Keep F6, F7 and F4 (channel check) fully working with no connection.
 
-### F9. Sign dictionary and learning mode
-
-**What it is.** The dictionary is a searchable list of Egyptian Sign Language words and phrases, grouped by topic (doctor, bank, family, numbers). Each entry has a short video showing how to sign it. Videos can be downloaded in advance so the dictionary works offline.
-
-Learning mode uses the armband. The app shows a sign, the learner copies it, and the model tells them whether it recognized the sign. A “show what was recognized” view displays the glosses behind a translated sentence so family and coworkers can see how it was built. The hard part is the content: videos must be recorded and checked with a certified interpreter or a Deaf association, because signs vary between regions.
-
-**Scenario.** Karim’s younger brother wants to talk to him without the phone. He practices ten signs a day in the app, gets feedback from the armband, and after a month can sign simple sentences himself.
-
-**Key requirements**
-
-- Searchable dictionary with a video per entry, downloadable for offline use.
-- Practice mode that checks a learner’s sign with the armband.
-- Content reviewed by qualified Egyptian Sign Language experts.
-
-### F10. Text-to-sign reply \* (NOT YET CONSIDERED)
-
-**What it is.** Some Deaf users find written Arabic harder to read than signing, since sign language has its own grammar. F10 shows the hearing person’s reply as signs instead of text. The text from F5 is converted to sign order, then played either as a chain of short recorded videos or as a 3D avatar. The written sentence stays visible below for checking, and the user can slow down or repeat.
-
-Video clips for a limited vocabulary are realistic for the first version. A full avatar is a much larger effort and is not planned for the first release. Both options need a second conversion step from Arabic text to sign order (rules or a model) and a recorded vocabulary.
-
-**Scenario.** At a bank, the clerk says, “I need your ID card.” The phone, resting on the desk, plays short clips signing “ID card” and “need” for Karim, with the sentence written underneath.
-
-**Key requirements**
-
-- Convert reply text to a sequence of signs for a limited vocabulary.
-- Play slowly or on repeat, with the written text always visible.
-- Show a clear message when a word has no recorded sign.
-
-### F11. Live Sign-to-Voice Phone Calls
-
-**What it is.** Deaf and speech-impaired individuals can independently place and answer regular phone calls. During an active cellular or VoIP call, the user signs wearing the 8-channel sEMG and 6-axis IMU armband. Sawt translates the signs in real time and injects synthesized Egyptian Arabic voice directly into the phone call audio uplink (telephony transmission stream), allowing the remote hearing caller to hear spoken Egyptian Arabic. In the opposite direction, the remote caller's spoken Egyptian Arabic is captured from the call downlink audio stream, transcribed in real time, and rendered as large, clear text on the user's phone screen with distinct haptic vibration pulses for each incoming speech turn.
-
-The user can control call interactions entirely hands-free via armband gestures:
-
-- Answering and ending calls via armband clench or tap gestures.
-- Starting and stopping sign translation during the call.
-- Triggering pre-configured quick in-call favorite phrases (e.g., "Please hold on, I am speaking using Sawt sign translation", "Yes", "No", "Understood").
-- Immediate sign-to-speech translation injection into the call upon sentence completion with zero confirm modes or delays.
-
-**Scenario.** Karim receives a phone call from a courier delivering a package. He answers using an armband gesture. The courier says, "I am outside your building." Karim's phone vibrates and displays the transcribed words on screen. Karim signs, "I am coming down now, please wait one minute." Sawt translates his signs and speaks them aloud into the phone call in natural Egyptian Arabic. The courier hears the voice reply clearly, and the delivery succeeds without requiring a hearing intermediary.
-
-**Key requirements**
-
-- Inject synthesized Egyptian Arabic speech (server neural TTS online, Android on-device TTS offline) directly into active phone call audio uplink.
-- Capture phone call audio downlink and transcribe remote speaker's Egyptian Arabic into live large text on screen with haptic alert cues.
-- Support hands-free armband gestures for call answering, terminating, and in-call sign-to-voice activation.
-- Provide quick-tap in-call emergency/introductory phrases ("Speaking via Sawt", "Please wait", "Yes", "No").
-- Ensure translation inference operates strictly on synchronized 8-channel sEMG and 6-axis IMU streams without context hints.
-- Audio injection into cellular call uplink and downlink capture by a third-party Android app: not considered yet; feasibility to be assessed before committing to this approach.
-
 ## 4. Work division: Mobile, AI, Backend
 
 | Feature                                   | Mobile                                                                                                                                                                                                                                                                     | AI                                                                                                                                                                                                                 | Backend                                                                                                                                                                       |
@@ -218,12 +162,9 @@ The user can control call interactions entirely hands-free via armband gestures:
 | F3 Translation display & immediate speech | Real-time text display, immediate speech playback (zero confirm mode or auto-speak delay)                                                                                                                                                                                  | Optional confidence score for each sentence                                                                                                                                                                        | Return the confidence score with the response, if provided                                                                                                                    |
 | F4 Calibration                            | Placement guide, channel check, per-user normalization parameters applied in `libs/preprocessing`, quality result                                                                                                                                                          | Choose the normalization method; compare accuracy before and after on new users                                                                                                                                    | Optional: store per-user settings with consent; run fine-tuning later                                                                                                         |
 | F5 Speech-to-text                         | Microphone capture, large-text display, distinct haptic vibration, audio quality warnings, local recognizer fallback                                                                                                                                                       | Pick and test Egyptian Arabic speech-to-text models, online and offline                                                                                                                                            | Speech-to-text endpoint on GPU worker (hosted model or proxy to a service)                                                                                                    |
-| F6 History, storage and chat              | Local database (Room with SQLCipher AES-256), storage preference filters (text-only vs. full dialogue), immediate clean local hard delete, single/bulk TXT & PDF export engines, interactive chat UI for signed translation history, PIN/biometric lock                    | None                                                                                                                                                                                                               | Optional encrypted cloud backup (E2EE AES-256-GCM) and account settings sync                                                                                                  |
+| F6 History and favorites                  | Local database (Room), immediate clean local hard delete, interactive chat UI for signed translation history, offline categorized favorite phrases                                                                                                                         | None                                                                                                                                                                                                               | Account settings and favorite phrases sync                                                                                                                                    |
 | F7 Emergency gesture                      | Gesture and button trigger, countdown, on-device speech (TTS), full-screen message, SMS, GPS                                                                                                                                                                               | Choose a distinctive gesture; measure the false-trigger rate                                                                                                                                                       | None                                                                                                                                                                          |
 | F8 Offline mode                           | Detect connection and device capability, load small streaming model, manage latency timeout fallback (~3s), show mode banner                                                                                                                                               | Deliver small streaming model and supported phrase list; set quality threshold for “device is capable”                                                                                                             | Host versioned model files for download and update                                                                                                                            |
-| F9 Dictionary and learning                | Dictionary screens, video download and playback, practice mode                                                                                                                                                                                                             | Score a learner’s sign for practice mode                                                                                                                                                                           | Host videos; content API                                                                                                                                                      |
-| F10 Text-to-sign reply (Post-MVP)         | Play clips or avatar, speed and repeat controls                                                                                                                                                                                                                            | Convert Arabic text to sign order (rules or model)                                                                                                                                                                 | Conversion service; host clips                                                                                                                                                |
-| F11 Live Sign-to-Voice Phone Calls        | Android Telecom / `InCallService` integration, audio uplink injection of TTS stream, downlink audio capture for STT, in-call interactive UI, haptic alerts, hands-free call control gestures                                                                               | Low-latency in-call streaming decoder (<150ms chunk emission), conversational turn-taking detection                                                                                                                | Dedicated low-latency streaming TTS audio worker, real-time in-call STT pipeline                                                                                              |
 
 ### Integration points between teams
 
@@ -231,7 +172,7 @@ The user can control call interactions entirely hands-free via armband gestures:
 - **Preprocessing:** runs strictly on mobile via the shared native Rust library (`libs/preprocessing`) through JNI / UniFFI bindings. The server performs zero preprocessing on translation requests. Golden test vectors are maintained in contracts and verified in CI across Android and AI training repositories to guarantee mathematical parity.
 - **API contract:** persistent gRPC streaming connection over TLS 1.3 transporting preprocessed Protobuf signal chunks (`TranslateChunkRequest`), user calibration normalization values, and an end-of-sentence flag. Translation inference is signal-only, driven exclusively by the synchronized 8-channel sEMG and 6-axis IMU stream; all context parameters (coarse location categories, conversation topics, phrase keywords) are strictly excluded from the contract. Response streams Arabic text and optional confidence score, followed by server neural TTS audio stream. Precise coordinates are strictly excluded from the translation API.
 - **Model files:** AI delivers a versioned on-device model; Backend hosts it in object storage with a signed manifest; Mobile downloads and checks the version and checksum before activating.
-- **Sync & Backup API:** Mobile uploads opt-in end-to-end encrypted backup blobs (AES-256-GCM) and syncs user settings/favorites; Backend stores ciphertext blobs without access to user keys.
+- **Sync API:** Mobile syncs user settings, emergency configuration, and favorite phrases with PostgreSQL via PowerSync and the Spring Boot upload connector.
 
 ## 5. Non-functional requirements, roadmap, risks and open questions
 
@@ -240,10 +181,9 @@ The biggest unknowns are accuracy on new users and the delay of the online path,
 ### Non-functional requirements
 
 - **Latency:** time from the end of a sentence to speech is measured on the real path (sensor, phone, network, server, speech). The target is set after the first measurement. A server timeout of ~3 seconds triggers fallback to the on-device model.
-- **Privacy & Sensor Non-Retention:** Raw camera frames and video feeds are strictly processed in transient memory and are never stored locally or transmitted for persistent storage. Raw sEMG/IMU signals are never stored or transmitted unless the user has given explicit, revocable AI-improvement consent; only preprocessed features are uploaded for training, and never by the translation path. Model inference operates strictly on sensor signals with zero location or context hint dependencies.
-- **Security Architecture & Encryption:** All network communications with inference and synchronization backends enforce TLS 1.3 / HTTPS. Any persisted data (local Room database via SQLCipher or server backups) is encrypted at rest using AES-256 (AES-256-GCM for cloud backups). Cloud access is guarded by OAuth2 and JWT bearer tokens with scoped permissions.
-- **Consent & AI Model Improvement:** Opting into AI model improvement data collection is an independent, granular, revocable consent setting completely decoupled from conversation history storage and user account identity.
-- **Right to Erasure (Account & Data Deletion):** Users can permanently delete their account and purge all associated conversation data, preferences, and calibration profiles at any time, preceded by an export-first safeguard prompt.
+- **Privacy & Sensor Non-Retention:** Raw camera frames and video feeds are strictly processed in transient memory and are never stored locally or transmitted for persistent storage. Raw sEMG/IMU signals are never stored persistently by the translation path. Model inference operates strictly on sensor signals with zero location or context hint dependencies.
+- **Security Architecture & Encryption:** All network communications with inference and synchronization backends enforce TLS 1.3 / HTTPS. Cloud access is guarded by OAuth2 and JWT bearer tokens with scoped permissions.
+- **Right to Erasure (Account & Data Deletion):** Users can permanently delete their account and purge all associated cloud preferences, favorites, emergency settings, and local conversation data at any time.
 - **Accessibility:** large text, high contrast, responsive chat styling, and vibration feedback in every screen.
 - **Reliability:** Bluetooth auto-reconnect, clear messages when the connection drops, and a safe fallback to offline mode.
 - **Battery:** translation runs only between a start and a stop.
@@ -258,8 +198,7 @@ The biggest unknowns are accuracy on new users and the delay of the online path,
 | Online delay is too long for conversation             | Slow, awkward talk         | Stream preprocessed signal chunks continuously during signing; compute encoder states incrementally; emit translation immediately upon sentence end       |
 | Small offline model is weak or slow on some phones    | Offline mode unusable      | Limited vocabulary; device capability test; fall back to model-free mode                                                                                  |
 | Network or server fails during a demo                 | Failed presentation        | Offline model as backup and a recorded demo                                                                                                               |
-| Signals and speech leave the phone                    | Privacy concern            | Encrypted transport, consent, and an updated deck that says translation runs online                                                                       |
-| Little Egyptian Sign Language data and content exists | Weak models, no dictionary | Collect our own data; work with interpreters or a Deaf association                                                                                        |
-| Emergency or confirm gestures trigger by accident     | False alarms, lost trust   | Distinct gestures, countdown with cancel, on-screen buttons                                                                                               |
+| Signals and speech leave the phone                    | Privacy concern            | Encrypted transport, ephemeral RAM sessions, and clear disclosure that online translation runs on the server                                              |
+| Little Egyptian Sign Language data exists             | Weak models                | Collect our own data; work with interpreters or a Deaf association                                                                                        |
+| Emergency gesture triggers by accident                | False alarms, lost trust   | Distinct gesture, countdown with cancel, on-screen buttons                                                                                                |
 | Sensor ambiguity or noise without context hints       | Incorrect word choice      | Multi-channel sEMG + 6-axis IMU sensor fusion captures fine muscle contractions and wrist kinematics; robust calibration (F4) normalizes signals per user |
-| Android may not allow third-party apps to inject or capture cellular call audio | F11 not deliverable on normal calls | Not considered yet; run a feasibility spike before mobile F11 work |

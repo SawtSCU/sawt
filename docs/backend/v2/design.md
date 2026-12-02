@@ -3,7 +3,7 @@
 This document is the unified structural reference for Phase 2 (`com.sawt.sync`, `com.sawt.account`): endpoint-to-slice index, PowerSync integration, Flyway migrations (`V10`–`V18`), and the full PostgreSQL ERD after Phase 2.
 
 - **Techniques, decisions, and workflows:** [decisions-and-flows.md](decisions-and-flows.md)
-- **Visual design & ERD:** [v2-design.excalidraw](v2-design.excalidraw)
+- **Visual design & ERD:** [diagrams.excalidraw](diagrams.excalidraw)
 - **HTTP API contract (source of truth):** [contracts/openapi.yml](../../../contracts/openapi.yml)
 - **Implementation tracking:** [checklist.md](checklist.md)
 - **Phase 1 baseline:** [v1/design.md](../v1/design.md)
@@ -28,13 +28,10 @@ REST request/response shapes must be maintained in [contracts/openapi.yml](../..
 | :----- | :------------------------- | :-------- | :----- | :------ | :------------------------------------------------------------------------------------- |
 | POST   | `/api/v1/sync/upload`      | `sync`    | JWT    | `200`   | `400` validation, `401`, `403` foreign device/row, `404` entity, `413`, `422` limit, `429` |
 | GET    | `/.well-known/jwks.json`   | `auth`    | Public | `200`   | — (public keys for PowerSync JWT verification)                                         |
-| GET    | `/api/v1/me/export`          | `account` | JWT    | `200`   | `401`, `429` *(Postponed from Phase 2)*                                                        |
 | DELETE | `/api/v1/users/me`           | `account` | JWT    | `202`   | `401` wrong/missing password, `409` deletion already pending, `429`                            |
 | POST   | `/api/v1/auth/cancel-deletion` | `account` | Public | `200`   | `401` invalid credentials, `409` account not pending deletion, `429`                           |
 
 Error bodies use the V1 `ErrorResponse` envelope. New codes: `SYNC_ENTITY_NOT_FOUND`, `SYNC_BATCH_TOO_LARGE`, `SYNC_LIMIT_EXCEEDED`, `ACCOUNT_PENDING_DELETION`.
-
-> Path note: the roadmap fixes `/api/v1/me/export` (under `/me`) and `DELETE /api/v1/users/me` (under `/users/me`). They are inconsistent with each other but are kept as written in the roadmap and V1's `/me` + `/users/me/*` precedent.
 
 ## 2. Migrations (`V10`–`V18`)
 
@@ -104,7 +101,7 @@ erDiagram
         uuid device_id "COMPOSITE UQ: uq_devices_user_device"
         varchar platform "android or ios"
         varchar name "Model label"
-        varchar push_token "FCM token for Phase 6"
+        varchar push_token "Optional push token (reserved)"
         timestamptz last_seen_at "Activity timestamp"
         timestamptz created_at "Registration timestamp"
     }
@@ -187,7 +184,6 @@ erDiagram
         uuid user_id FK "FK -> users.id CASCADE, IDX: idx_favorite_phrases_user_id"
         uuid group_id "Soft ref -> phrase_groups.id, NULL = ungrouped"
         varchar text "Phrase, max 500"
-        boolean quick_call "F11 quick in-call phrase flag"
         int sort_order "Display order"
         timestamptz client_updated_at "LWW clock (client)"
         timestamptz deleted_at "Tombstone marker, NULL = live"
@@ -199,8 +195,6 @@ erDiagram
     user_settings {
         uuid id PK "Singleton PK: CHECK (id = user_id)"
         uuid user_id FK "FK -> users.id CASCADE, IDX: idx_user_settings_user_id"
-        boolean history_recording_enabled "F6 history toggle"
-        varchar storage_mode "TRANSLATED_ONLY or FULL_DIALOGUE"
         boolean haptics_enabled "Vibration feedback"
         jsonb preferences "Extensible prefs, max 4 KB"
         timestamptz client_updated_at "LWW clock (client)"
@@ -244,7 +238,7 @@ erDiagram
         varchar requested_by "USER or ADMIN"
         varchar status "SCHEDULED, CANCELLED, IN_PROGRESS, COMPLETED, FAILED"
         timestamptz delete_after "End of 30-day grace period"
-        jsonb steps "Per-step result e.g. outbox, session, s3 (Phase 5), postgres"
+        jsonb steps "Per-step result e.g. outbox, session, postgres"
         text failure_reason "Set on FAILED"
         timestamptz requested_at "Request timestamp"
         timestamptz completed_at "Completion timestamp"
@@ -263,12 +257,12 @@ Every synced table (`phrase_groups`, `favorite_phrases`, `user_settings`, `emerg
 | :----------------- | :---------- | :----------------------- | :------------------ | :------------------------------------------------------------------------------------------------------------------------------------ |
 | `pk_<t>`           | Primary Key | `id`                     | UUID B-tree         | Single-column PK required by PowerSync; serves upload connector LWW lookups by `id`                                                   |
 | `fk_<t>_user`      | Foreign Key | `user_id` -> `users(id)` | `ON DELETE CASCADE` | Account erasure removes every synced row (live + tombstones) atomically                                                               |
-| `idx_<t>_user_id`  | Index       | `user_id`                | B-tree              | Serves PowerSync Sync Rules (`WHERE user_id = ...`), GDPR export, per-user live cap counts, and `ON DELETE CASCADE` without table scans |
+| `idx_<t>_user_id`  | Index       | `user_id`                | B-tree              | Serves PowerSync Sync Rules (`WHERE user_id = ...`), per-user live cap counts, and `ON DELETE CASCADE` without table scans |
 
 Why these and nothing more:
 
 - **Upload connector** looks up rows by `pk_<t>` (`id`) and verifies `row.user_id == jwtUserId` in application code.
-- **PowerSync Sync Rules**, **GDPR export**, **per-user cap checks**, and **cascade erasure** all query by `user_id` via `idx_<t>_user_id`.
+- **PowerSync Sync Rules**, **per-user cap checks**, and **cascade erasure** all query by `user_id` via `idx_<t>_user_id`.
 - **No `server_seq` column or cursor index:** PowerSync handles incremental replication and client checkpoints via PostgreSQL WAL.
 - **No tombstone purge index:** Tombstones are kept indefinitely for delete-vs-edit LWW safety (and purged on account erasure via `ON DELETE CASCADE`).
 - **No index on `client_updated_at`:** LWW compares it in memory against the row already fetched by `pk_<t>`.
@@ -278,10 +272,9 @@ Why these and nothing more:
 | Table                    | Constraint / Index              | Type          | Column(s)                 | Condition / Details                                                                                                              | Purpose                                                                           |
 | :----------------------- | :------------------------------ | :------------ | :------------------------ | :------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------- |
 | **`phrase_groups`**      | `ck_phrase_groups_name`         | Check         | `name`                    | `length(name) BETWEEN 1 AND 80`                                                                                                  | Input bound                                                                       |
-| **`favorite_phrases`**   | `idx_favorite_phrases_group`    | Index         | `(user_id, group_id)`     | Partial: `WHERE group_id IS NOT NULL`                                                                                            | Export grouping and optional server-side filtering. No FK (see notes)             |
+| **`favorite_phrases`**   | `idx_favorite_phrases_group`    | Index         | `(user_id, group_id)`     | Partial: `WHERE group_id IS NOT NULL`                                                                                            | Optional server-side group filtering. No FK (see notes)                           |
 |                          | `ck_favorite_phrases_text`      | Check         | `text`                    | `length(text) BETWEEN 1 AND 500`                                                                                                 | Input bound                                                                       |
 | **`user_settings`**      | `ck_user_settings_singleton`    | Check         | `id, user_id`             | `id = user_id`                                                                                                                   | At most one settings row per user, deterministic offline across devices           |
-|                          | `ck_user_settings_storage_mode` | Check         | `storage_mode`            | `IN ('TRANSLATED_ONLY','FULL_DIALOGUE')`                                                                                         | Closed value set                                                                  |
 |                          | `ck_user_settings_prefs_size`   | Check         | `preferences`             | `pg_column_size(preferences) <= 4096`                                                                                            | Bound the free-form blob                                                          |
 | **`emergency_config`**   | `ck_emergency_config_singleton` | Check         | `id, user_id`             | `id = user_id`                                                                                                                   | Same singleton rule                                                               |
 |                          | `ck_emergency_config_countdown` | Check         | `countdown_seconds`       | `BETWEEN 3 AND 30`                                                                                                               | Matches F7 cancel countdown                                                       |
@@ -320,4 +313,4 @@ bucket_definitions:
 - **`erasure_requests` has no FK to `users` (V17).** The record must outlive the deleted user. It stores only an opaque `user_ref` UUID, `requested_by`, `status`, and timestamps—zero PII (no email, name, or IP). Completed rows serve as Sawt's **deletion ledger** (both GDPR proof and a replay list after any database backup restore so erased users are never resurrected).
 - **`audit_log.user_id` is `ON DELETE SET NULL`** (V1). Erasure therefore leaves anonymized audit rows until the 90-day retention purge. An `ACCOUNT_ERASED` event is written with `user_id` NULL and `metadata.erasure_request_id`.
 - **`event_outbox.user_id`** (V18, nullable, no FK) lets erasure cancel `PENDING` rows that would still email the deleted user and null their payloads. Existing rows keep `NULL`; V1 event publishers must populate `NotificationRequested.userId` going forward.
-- **Cascade coverage.** Every user-owned table references `users(id)` with `ON DELETE CASCADE`. Deleting the `users` row removes `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, and all five synced tables (both live rows and tombstones). Phase 5 adds its tables and S3/R2 prefixes as extra erasure steps; the `steps` JSON in `erasure_requests` is designed to record them.
+- **Cascade coverage.** Every user-owned table references `users(id)` with `ON DELETE CASCADE`. Deleting the `users` row removes `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, and all five synced tables (both live rows and tombstones). The `steps` JSON in `erasure_requests` records each `ErasureStep` outcome.

@@ -30,7 +30,7 @@ Traditional backend applications use **Horizontal Layered (N-Tier) Architecture*
 
 ### 1.2 Problem & Context in Sawt
 
-Sawt's backend evolves across six distinct phases (Auth/Onboarding, Offline Sync, Real-Time gRPC Sign Translation, Speech/Model Delivery, E2EE Backups, and Live Calls/Dictionary). In a horizontal layered structure, adding a new phase touches every global folder and encourages services to reach directly into unrelated database tables, creating a tightly coupled monolith.
+Sawt's backend evolves across four distinct phases (Auth/Onboarding, Offline Sync & Account Erasure, Real-Time gRPC Sign Translation, and Speech/Model Delivery). In a horizontal layered structure, adding a new phase touches every global folder and encourages services to reach directly into unrelated database tables, creating a tightly coupled monolith.
 
 ### 1.3 Our Decision & Handling Techniques
 
@@ -66,7 +66,7 @@ flowchart TB
 
 ### 1.5 Trade-offs & Defense Q&A
 
-- **Trade-off:** Cross-slice joins are intentionally avoided; slices coordinate in application code or via explicit read contributor interfaces (such as Phase 2's `ExportContributor`).
+- **Trade-off:** Cross-slice joins are intentionally avoided; slices coordinate in application code or via explicit SPI interfaces (such as Phase 2's `ErasureStep`).
 - **Defense Q&A — _"How do you prevent a developer from turning Vertical Slices into a distributed-monolith mess inside one JVM?"_** By keeping repositories package-private, forbidding circular slice dependencies, and using Spring's in-process `@TransactionalEventListener` for decoupled side effects (like queuing emails) within the same database transaction.
 
 ---
