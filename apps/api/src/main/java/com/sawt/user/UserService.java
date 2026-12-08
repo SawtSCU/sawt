@@ -136,6 +136,22 @@ public class UserService {
     }
 
     /**
+     * Checks whether the specified user account still exists in PostgreSQL.
+     */
+    @Transactional(readOnly = true)
+    public boolean userExists(UUID userId) {
+        return userRepository.existsById(userId);
+    }
+
+    /**
+     * Checks whether the specified client-provided device ID is registered to the given user.
+     */
+    @Transactional(readOnly = true)
+    public boolean ownsDevice(UUID userId, UUID clientDeviceId) {
+        return deviceRepository.findByUserIdAndDeviceId(userId, clientDeviceId).isPresent();
+    }
+
+    /**
      * Retrieves aggregated user account summary and active setup progression state.
      */
     @Transactional(readOnly = true)

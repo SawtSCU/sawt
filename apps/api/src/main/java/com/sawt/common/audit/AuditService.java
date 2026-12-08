@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
 public class AuditService {
 
     private static final Pattern SENSITIVE_KEY = Pattern.compile(
-            "(?i).*(password|token|secret|authorization|cookie|credential|otp|api[_-]?key|hash).*"
+            "(?i).*(password|token|secret|authorization|cookie|credential|otp|api[_-]?key|hash|phone|contact[_-]?name).*"
     );
     private static final Map<String, Object> UNSERIALIZABLE_FALLBACK = Map.of("_error", "metadata_unserializable");
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};

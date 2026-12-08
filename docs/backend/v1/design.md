@@ -1,6 +1,6 @@
 # Backend V1: Design, Package Structure, and ERD (Phase 1)
 
-This document is the structural reference for Sawt's Phase 1 (`V1`) Spring Boot backend (`apps/api`): Vertical Slice package layout, endpoint-to-slice index, Flyway migrations (`V1`–`V8`), and the Phase 1 relational ERD and index specification.
+This document is the structural reference for Sawt's Phase 1 (`V1`) Spring Boot backend (`apps/api`): Vertical Slice package layout, endpoint-to-slice index, Flyway migrations (`V1`–`V9`), and the Phase 1 relational ERD and index specification.
 
 - **Architecture & security decisions, rationale, and flow diagrams (`§1`–`§10`):** [decisions-and-flows.md](decisions-and-flows.md)
 - **Visual design & ERD:** [diagrams.excalidraw](diagrams.excalidraw)
@@ -77,7 +77,7 @@ All Phase 1 endpoints are rooted at `/api/v1`. Full request/response JSON schema
 
 ---
 
-## 3. Relational ERD & Flyway Migrations (`V1`–`V8`)
+## 3. Relational ERD & Flyway Migrations (`V1`–`V9`)
 
 Flyway migrations under `apps/api/src/main/resources/db/migration/` are the single source of truth for the database schema.
 
@@ -93,6 +93,7 @@ Flyway migrations under `apps/api/src/main/resources/db/migration/` are the sing
 | `V6` | [V6__create_setup_progress_table.sql](../../../apps/api/src/main/resources/db/migration/V6__create_setup_progress_table.sql) | `setup_progress` | Sequential 4-step onboarding state (`CONNECTION` → `PHONE_COMPATIBILITY`) |
 | `V7` | [V7__create_audit_log_table.sql](../../../apps/api/src/main/resources/db/migration/V7__create_audit_log_table.sql) | `audit_log` | Security audit events with `ip_address`, `user_agent`, and JSONB `metadata` |
 | `V8` | [V8__create_event_outbox_table.sql](../../../apps/api/src/main/resources/db/migration/V8__create_event_outbox_table.sql) | `event_outbox` | Transactional outbox rows (`PENDING`/`SENT`/`DEAD`) for RabbitMQ relay |
+| `V9` | [V9__create_processed_email_events_table.sql](../../../apps/api/src/main/resources/db/migration/V9__create_processed_email_events_table.sql) | `processed_email_events` | Consumer deduplication table for idempotent email delivery across API instances |
 
 ### 3.2 Phase 1 Entity-Relationship Diagram
 
@@ -193,6 +194,11 @@ erDiagram
         timestamptz created_at "Audit timestamp"
         timestamptz sent_at "Set when confirmed by broker"
     }
+
+    processed_email_events {
+        uuid event_id PK "Event id (idempotent consumer key)"
+        timestamptz processed_at "IDX: idx_processed_email_events_processed_at"
+    }
 ```
 
 ### 3.3 Detailed Constraints & Indexes Specification
@@ -221,6 +227,8 @@ erDiagram
 |                       | `idx_audit_log_event_type`      | Index             | `event_type`                 | B-tree                                   | Security monitoring & metric queries (e.g. failed logins)      |
 | **`event_outbox`**    | `pk_event_outbox`               | Primary Key       | `id`                         | UUID B-tree                              | Unique event identifier (also consumer dedupe key)             |
 |                       | `idx_event_outbox_status_next`  | Composite Index   | `(status, next_attempt_at)`  | B-tree                                   | Fast polling of due `PENDING` outbox rows (`SKIP LOCKED`)      |
+| **`processed_email_events`** | `pk_processed_email_events` | Primary Key     | `event_id`                   | UUID B-tree                              | Prevents duplicate email delivery on RabbitMQ redelivery       |
+|                       | `idx_processed_email_events_processed_at` | Index | `processed_at`             | B-tree                                   | Cleanup of aged deduplication rows                             |
 
 ### 3.4 Structural Schema Notes
 
