@@ -18,7 +18,7 @@ dev = [
 ]
 
 [project.scripts]
-sawt-ble-collector = "sawt_ble_collector.cli:main"
+sawt-ble-collector = "sawt_ble_collector.gui:main"
 sawt-ble-collector-gui = "sawt_ble_collector.gui:main"
 
 [tool.setuptools.packages.find]

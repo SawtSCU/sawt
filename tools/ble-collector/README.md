@@ -108,6 +108,31 @@ sawt-ble-collector collect --simulate --dual --duration 3 --output-dir ./session
 
 Simulated sessions set `"simulated": true` in `metadata.json` so they are never confused with real hardware recordings.
 
+### 5. Live Sign Recognition (optional)
+
+Section **4. Live Sign Recognition** of the GUI runs a sign model trained with `tools/esl-model` on the
+packets while you record, and shows each recognised sign with its confidence and a bar per sign.
+
+1. Install the model package into the same environment (once):
+   ```powershell
+   pip install -e ../esl-model
+   ```
+2. Train a model (see `tools/esl-model/README.md`), which writes `models/esl_model.joblib`.
+3. In the GUI click **Load Model...** and pick that file, or start the GUI with the
+   `SAWT_ESL_MODEL` environment variable set to its path to load it on start.
+4. Leave **Recognise while recording** on and press **Start Recording**. Sign, then keep the hand still:
+   the result appears about **2.3 s after the hand stops** (the model waits that long because some signs
+   hold still mid-sign). While a sign is in progress the panel shows `…`. Results under 60% confidence
+   are shown in grey with a `?`.
+5. After **Stop**, the whole take is also classified once (as `sawt-esl predict` would) and logged.
+
+Tick **Live demo (don't save takes)** to try the model without adding to the dataset: the recording
+goes to a temporary folder that is deleted after Stop, and Keep / Discard stay off.
+
+Without `esl` installed the collector works as before; loading a model logs how to install it.
+Recognition runs in its own thread: the BLE callbacks only queue packets for it, so a slow model
+cannot drop packets. Code: `src/sawt_ble_collector/inference.py`.
+
 ---
 
 ## Output Files & Naming Convention
@@ -152,6 +177,8 @@ pytest -v
 ```
 
 Tests cover pure-Python 12-byte decoding, signed `int16` boundary values, malformed packet lengths, unit conversions, session CSV/metadata output, and end-to-end collection against the in-process `XIAO-IMU` GATT server simulator (including malformed packet rejection).
+
+`tests/test_inference.py` covers live sign recognition (adapters from BLE packets, a synthetic stream through a small trained model, the GUI panel, and a simulated live-demo recording). It is skipped when `esl` (`tools/esl-model`) is not installed.
 
 ---
 

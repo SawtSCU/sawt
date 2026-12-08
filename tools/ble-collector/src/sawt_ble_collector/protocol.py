@@ -28,11 +28,11 @@ ACCEL_MG_PER_G = 1000.0
 GYRO_DECI_DPS_PER_DPS = 10.0
 
 # ---------------------------------------------------------------------------
-# SEMG PRO BT-11(BLE) contract (partially observed via LightBlue; units/checksum unverified)
+# SEMG PRO BT-11(BLE) contract (Pages 9-10 HEX protocol + LightBlue capture)
 # Service: 0xFFE0, Characteristic (TX&RX): 0xFFE2 (Write, Notify)
 # ---------------------------------------------------------------------------
-SEMG_CONTRACT_VERSION = "semg-pro-bt11-v0"
-SEMG_CONTRACT_STATUS = "placeholder_unverified"
+SEMG_CONTRACT_VERSION = "semg-pro-bt11-v1"
+SEMG_CONTRACT_STATUS = "documented_hex_protocol"
 SEMG_CHANNEL_COUNT = 8
 DEFAULT_SEMG_DEVICE_NAME_TOKENS: tuple[str, ...] = (
     "bt-11",
@@ -47,8 +47,11 @@ SEMG_PACKET_SIZE_BYTES = 16
 SEMG_STRUCT = struct.Struct("<8h")
 
 SEMG_BT11_FRAME_SIZE_BYTES = 98
-SEMG_BT11_HEADER_PREFIX = b"\xaa\xaa\x5f\x00"
+SEMG_BT11_HEADER = b"\xaa\xaa"
+SEMG_BT11_PAYLOAD_LENGTH = 0x5F  # 95 bytes (Timestamp..End frame)
+SEMG_BT11_END_FRAME = 0x55
 SEMG_BT11_SAMPLES_PER_FRAME = 10
+SEMG_BT11_TIMESTAMP_STRUCT = struct.Struct(">I")
 
 
 class PacketDecodeError(ValueError):
@@ -160,47 +163,104 @@ def encode_semg_packet(sample: SemgSample) -> bytes:
     return SEMG_STRUCT.pack(*sample.channels)
 
 
+@dataclass(frozen=True, slots=True)
+class SemgBt11Frame:
+    """Decoded 98-byte BT-11(BLE) FFE2 notification frame.
+
+    Packet structure (Pages 9-10 HEX protocol):
+      [0:2]   Header (AA AA)                  2 bytes
+      [2]     Length (0x5F = 95)              1 byte
+      [3:7]   Timestamp (big-endian uint32)   4 bytes (ms, +20 ms/frame at 500 Hz)
+      [7:10]  Accelerometer (XYZ, uint8)      3 bytes
+      [10:13] Gyroscope (XYZ, uint8)          3 bytes
+      [13:16] Angles (Pitch, Roll, Yaw, u8)   3 bytes
+      [16:96] EMG1-EMG10 (10 x 8 uint8)      80 bytes (offset-binary 0..255)
+      [96]    Battery level (uint8)           1 byte
+      [97]    End frame (0x55)                1 byte
+    """
+
+    length: int
+    timestamp_ms: int
+    accel_xyz: tuple[int, int, int]
+    gyro_xyz: tuple[int, int, int]
+    angles_pry: tuple[int, int, int]
+    samples: tuple[SemgSample, ...]
+    battery_level: int
+
+
 def decode_semg_bt11_frame(
     payload: bytes | bytearray | memoryview,
-) -> tuple[int, bytes, list[SemgSample]]:
-    """Decode a 98-byte BT-11(BLE) FFE2 notification frame.
-
-    Observed frame layout:
-      [0:4]   AA AA 5F 00 (sync + 95-byte frame length)
-      [4:6]   frame flags / mode bytes (e.g. 02 55 or 01 2A)
-      [6:8]   uint16 little-endian counter (increments by +20 per frame)
-      [8:16]  8-byte metadata/status block
-      [16:96] 10 x 8-byte unsigned channel samples (80 bytes)
-      [96:98] 2-byte trailer (checksum/status + end byte)
-
-    Returns (counter, meta_bytes, samples).
-    """
+) -> SemgBt11Frame:
+    """Decode and validate a 98-byte BT-11(BLE) FFE2 notification frame."""
     view = memoryview(payload)
     if len(view) != SEMG_BT11_FRAME_SIZE_BYTES:
         raise PacketDecodeError(
             f"Expected {SEMG_BT11_FRAME_SIZE_BYTES}-byte BT-11 sEMG frame, received {len(view)} bytes"
         )
     raw = bytes(view)
-    if raw[:4] != SEMG_BT11_HEADER_PREFIX:
+    if raw[:2] != SEMG_BT11_HEADER:
         raise PacketDecodeError(
-            f"Invalid BT-11 sEMG header: expected {SEMG_BT11_HEADER_PREFIX.hex(' ')}, got {raw[:4].hex(' ')}"
+            f"Invalid BT-11 sEMG header: expected {SEMG_BT11_HEADER.hex(' ')}, got {raw[:2].hex(' ')}"
         )
-    counter = int.from_bytes(raw[6:8], "little")
-    meta_bytes = raw[8:16]
+    length = raw[2]
+    if length != SEMG_BT11_PAYLOAD_LENGTH:
+        raise PacketDecodeError(
+            f"Invalid BT-11 sEMG length byte: expected 0x{SEMG_BT11_PAYLOAD_LENGTH:02x}, got 0x{length:02x}"
+        )
+    if raw[97] != SEMG_BT11_END_FRAME:
+        raise PacketDecodeError(
+            f"Invalid BT-11 sEMG end frame: expected 0x{SEMG_BT11_END_FRAME:02x}, got 0x{raw[97]:02x}"
+        )
+
+    (timestamp_ms,) = SEMG_BT11_TIMESTAMP_STRUCT.unpack_from(raw, 3)
+    accel_xyz = (raw[7], raw[8], raw[9])
+    gyro_xyz = (raw[10], raw[11], raw[12])
+    angles_pry = (raw[13], raw[14], raw[15])
     samples: list[SemgSample] = []
     for i in range(SEMG_BT11_SAMPLES_PER_FRAME):
         offset = 16 + i * SEMG_CHANNEL_COUNT
         ch = tuple(raw[offset : offset + SEMG_CHANNEL_COUNT])
         samples.append(SemgSample(channels=ch))  # type: ignore[arg-type]
-    return counter, meta_bytes, samples
+
+    return SemgBt11Frame(
+        length=length,
+        timestamp_ms=timestamp_ms,
+        accel_xyz=accel_xyz,
+        gyro_xyz=gyro_xyz,
+        angles_pry=angles_pry,
+        samples=tuple(samples),
+        battery_level=raw[96],
+    )
+
+
+def encode_semg_bt11_frame(frame: SemgBt11Frame) -> bytes:
+    """Encode a SemgBt11Frame into the 98-byte BT-11(BLE) wire format."""
+    if len(frame.samples) != SEMG_BT11_SAMPLES_PER_FRAME:
+        raise ValueError(
+            f"Expected {SEMG_BT11_SAMPLES_PER_FRAME} EMG sample groups, got {len(frame.samples)}"
+        )
+    buf = bytearray(SEMG_BT11_FRAME_SIZE_BYTES)
+    buf[0:2] = SEMG_BT11_HEADER
+    buf[2] = frame.length & 0xFF
+    SEMG_BT11_TIMESTAMP_STRUCT.pack_into(buf, 3, frame.timestamp_ms)
+    buf[7:10] = bytes(frame.accel_xyz)
+    buf[10:13] = bytes(frame.gyro_xyz)
+    buf[13:16] = bytes(frame.angles_pry)
+    for i, sample in enumerate(frame.samples):
+        if len(sample.channels) != SEMG_CHANNEL_COUNT:
+            raise ValueError(f"Expected {SEMG_CHANNEL_COUNT} sEMG channels")
+        offset = 16 + i * SEMG_CHANNEL_COUNT
+        buf[offset : offset + SEMG_CHANNEL_COUNT] = bytes(sample.channels)
+    buf[96] = frame.battery_level & 0xFF
+    buf[97] = SEMG_BT11_END_FRAME
+    return bytes(buf)
 
 
 def decode_semg_payload(payload: bytes | bytearray | memoryview) -> list[SemgSample]:
     """Decode either a 98-byte BT-11(BLE) frame (10 samples) or a 16-byte <8h packet."""
     view = memoryview(payload)
     if len(view) == SEMG_BT11_FRAME_SIZE_BYTES:
-        _, _, samples = decode_semg_bt11_frame(view)
-        return samples
+        return list(decode_semg_bt11_frame(view).samples)
     if len(view) == SEMG_PACKET_SIZE_BYTES:
         return [decode_semg_packet(view)]
     raise PacketDecodeError(

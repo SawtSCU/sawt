@@ -22,11 +22,15 @@ from sawt_ble_collector.protocol import (
     FIRMWARE_REVISION_CHAR_UUID,
     ImuSample,
     PacketDecodeError,
+    SEMG_BT11_FRAME_SIZE_BYTES,
+    SemgBt11Frame,
     SemgSample,
     decode_imu_packet,
+    decode_semg_bt11_frame,
     decode_semg_payload,
 )
 from sawt_ble_collector.storage import (
+    FolderStructure,
     QualityStatus,
     SessionWriter,
     SigningLabel,
@@ -311,6 +315,7 @@ async def collect_from_client(
     signing_label: SigningLabel | None = None,
     sample_name: str | None = None,
     quality_status: QualityStatus = "valid",
+    folder_structure: FolderStructure = "sentence_person_takes",
     on_sample: Callable[[ImuSample, str, int], None] | None = None,
     on_malformed: Callable[[str], None] | None = None,
 ) -> CollectionSummary:
@@ -430,6 +435,7 @@ async def collect_session(
     signing_label: SigningLabel | None = None,
     sample_name: str | None = None,
     quality_status: QualityStatus = "valid",
+    folder_structure: FolderStructure = "sentence_person_takes",
     on_sample: Callable[[ImuSample, str, int], None] | None = None,
     on_malformed: Callable[[str], None] | None = None,
 ) -> CollectionSummary:
@@ -460,6 +466,7 @@ async def collect_session(
             signing_label=signing_label,
             sample_name=sample_name,
             quality_status=quality_status,
+            folder_structure=folder_structure,
             on_sample=on_sample,
             on_malformed=on_malformed,
         )
@@ -485,9 +492,11 @@ async def collect_dual_from_clients(
     signing_label: SigningLabel | None = None,
     sample_name: str | None = None,
     quality_status: QualityStatus = "valid",
+    folder_structure: FolderStructure = "sentence_person_takes",
     on_sample: Callable[[ImuSample, str, int], None] | None = None,
     on_malformed: Callable[[str], None] | None = None,
     on_semg_sample: Callable[[SemgSample, str, int], None] | None = None,
+    on_semg_frame: Callable[[SemgBt11Frame, str, int], None] | None = None,
     on_semg_malformed: Callable[[str], None] | None = None,
 ) -> CollectionSummary:
     """Subscribe to both IMU and 8-channel sEMG notifications simultaneously."""
@@ -514,6 +523,7 @@ async def collect_dual_from_clients(
         signing_label=signing_label,
         sample_name=sample_name,
         quality_status=quality_status,
+        folder_structure=folder_structure,
         enable_semg=True,
         semg_service_uuid=semg_service_uuid,
         semg_characteristic_uuid=semg_char_uuid,
@@ -545,8 +555,13 @@ async def collect_dual_from_clients(
     def _on_semg(_sender: Any, data: bytearray) -> None:
         receive_utc = utc_now_iso()
         receive_monotonic_ns = time.monotonic_ns()
+        frame: SemgBt11Frame | None = None
         try:
-            samples = decode_semg_payload(data)
+            if len(data) == SEMG_BT11_FRAME_SIZE_BYTES:
+                frame = decode_semg_bt11_frame(data)
+                samples = list(frame.samples)
+            else:
+                samples = decode_semg_payload(data)
         except PacketDecodeError as exc:
             writer.record_semg_malformed_packet()
             logger.warning("Dropping malformed sEMG packet: %s", exc)
@@ -555,11 +570,24 @@ async def collect_dual_from_clients(
             return
 
         for sample in samples:
-            writer.write_semg_sample(
-                sample,
-                host_receive_utc=receive_utc,
-                host_receive_monotonic_ns=receive_monotonic_ns,
-            )
+            if frame is not None:
+                writer.write_semg_sample(
+                    sample,
+                    host_receive_utc=receive_utc,
+                    host_receive_monotonic_ns=receive_monotonic_ns,
+                    device_timestamp_ms=frame.timestamp_ms,
+                    accel_xyz=frame.accel_xyz,
+                    gyro_xyz=frame.gyro_xyz,
+                    angles_pry=frame.angles_pry,
+                )
+            else:
+                writer.write_semg_sample(
+                    sample,
+                    host_receive_utc=receive_utc,
+                    host_receive_monotonic_ns=receive_monotonic_ns,
+                )
+        if frame is not None and on_semg_frame is not None:
+            on_semg_frame(frame, receive_utc, receive_monotonic_ns)
         if on_semg_sample is not None and samples:
             on_semg_sample(samples[-1], receive_utc, receive_monotonic_ns)
 
@@ -645,9 +673,11 @@ async def collect_dual_session(
     signing_label: SigningLabel | None = None,
     sample_name: str | None = None,
     quality_status: QualityStatus = "valid",
+    folder_structure: FolderStructure = "sentence_person_takes",
     on_sample: Callable[[ImuSample, str, int], None] | None = None,
     on_malformed: Callable[[str], None] | None = None,
     on_semg_sample: Callable[[SemgSample, str, int], None] | None = None,
+    on_semg_frame: Callable[[SemgBt11Frame, str, int], None] | None = None,
     on_semg_malformed: Callable[[str], None] | None = None,
 ) -> CollectionSummary:
     """Resolve and connect both IMU and SEMG PRO devices, then collect simultaneously."""
@@ -701,8 +731,10 @@ async def collect_dual_session(
             signing_label=signing_label,
             sample_name=sample_name,
             quality_status=quality_status,
+            folder_structure=folder_structure,
             on_sample=on_sample,
             on_malformed=on_malformed,
             on_semg_sample=on_semg_sample,
+            on_semg_frame=on_semg_frame,
             on_semg_malformed=on_semg_malformed,
         )

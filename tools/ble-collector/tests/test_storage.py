@@ -243,3 +243,82 @@ def test_person_counter_formatting() -> None:
     )
     assert lbl is not None
     assert lbl.participant_code == "P02"
+
+
+def test_person_profiles_csv_crud(tmp_path: Path) -> None:
+    from sawt_ble_collector.storage import (
+        PERSONS_FILENAME,
+        PersonProfile,
+        load_person_profiles,
+        next_person_number,
+        upsert_person_profile,
+    )
+
+    assert next_person_number(tmp_path) == 1
+    assert load_person_profiles(tmp_path) == []
+
+    p1 = PersonProfile.from_inputs(
+        participant=1,
+        name="Omar",
+        gender="Male",
+        height_cm=178,
+        size_category="Medium",
+        age=24,
+    )
+    csv_path = upsert_person_profile(tmp_path, p1)
+    assert csv_path == tmp_path / PERSONS_FILENAME
+    assert csv_path.is_file()
+    assert next_person_number(tmp_path) == 2
+
+    loaded = load_person_profiles(tmp_path)
+    assert len(loaded) == 1
+    assert loaded[0].participant_code == "P01"
+    assert loaded[0].name == "Omar"
+    assert loaded[0].gender == "Male"
+    assert loaded[0].height_cm == 178.0
+    assert loaded[0].size_category == "Medium"
+    assert loaded[0].age == 24
+
+    # Update P01 in place
+    p1_updated = PersonProfile.from_inputs(
+        participant="P01",
+        name="Omar Ali",
+        gender="Male",
+        height_cm=179,
+        size_category="Large",
+        age=25,
+    )
+    upsert_person_profile(tmp_path, p1_updated)
+    reloaded = load_person_profiles(tmp_path)
+    assert len(reloaded) == 1
+    assert reloaded[0].name == "Omar Ali"
+    assert reloaded[0].size_category == "Large"
+    assert reloaded[0].age == 25
+
+
+def test_person_sentence_takes_folder_structure(tmp_path: Path) -> None:
+    lbl = SigningLabel.from_inputs(
+        sentence_id="esl-001",
+        participant_code=1,
+        take=1,
+    )
+    with SessionWriter(
+        tmp_path,
+        service_uuid=DEFAULT_SERVICE_UUID,
+        characteristic_uuid=DEFAULT_IMU_CHAR_UUID,
+        signing_label=lbl,
+        folder_structure="person_sentence_takes",
+    ) as w:
+        sdir = w.session_dir
+
+    assert sdir.parent == tmp_path / "P01" / "esl-001"
+    assert sdir.name.startswith("take-01_")
+    assert (
+        next_take_number(
+            tmp_path,
+            sentence_id="esl-001",
+            participant_code="P01",
+            folder_structure="person_sentence_takes",
+        )
+        == 2
+    )

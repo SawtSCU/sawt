@@ -22,6 +22,8 @@ from sawt_ble_collector.protocol import (
     DEFAULT_SEMG_SERVICE_UUID,
     DEFAULT_SERVICE_UUID,
     ImuSample,
+    SEMG_BT11_PAYLOAD_LENGTH,
+    SemgBt11Frame,
     SemgSample,
 )
 from sawt_ble_collector.simulator import SimulatedXiaoImuGattServer
@@ -148,6 +150,18 @@ def test_gui_app_state_transitions() -> None:
     root.withdraw()
     try:
         app = SawtCollectorApp(root)
+        assert not hasattr(app, "duration_entry")
+        assert not hasattr(app, "duration_var")
+        assert not hasattr(app, "open_semg_btn")
+        assert not hasattr(app, "open_semg_window")
+        assert not hasattr(app, "all_check")
+        assert not hasattr(app, "hide_unnamed_check")
+        assert not hasattr(app, "sample_name_entry")
+        assert not hasattr(app, "sample_name_var")
+        assert not hasattr(app, "attach_label_btn")
+        assert app._selected_folder_structure() == "sentence_person_takes"
+        app.folder_structure_var.set("Person > Sentence > Takes")
+        assert app._selected_folder_structure() == "person_sentence_takes"
         dev = DiscoveredDevice(
             name="XIAO-IMU",
             address="00:00:00:00:00:00",
@@ -169,7 +183,6 @@ def test_gui_app_state_transitions() -> None:
         app.handle_ui_message(UiMessage("malformed", "Expected 12-byte IMU payload"))
         assert app.malformed_var.get() == "1"
 
-        semg_win = app.open_semg_window()
         app.handle_ui_message(
             UiMessage(
                 "semg_sample",
@@ -182,7 +195,30 @@ def test_gui_app_state_transitions() -> None:
         assert app.semg_packets_var.get() == "1"
         assert app.semg_channel_vars[0].get() == "+10"
         assert app.semg_channel_vars[7].get() == "-80"
-        semg_win.close()
+
+        bt11_frame = SemgBt11Frame(
+            length=SEMG_BT11_PAYLOAD_LENGTH,
+            timestamp_ms=153016,
+            accel_xyz=(1, 111, 121),
+            gyro_xyz=(127, 127, 127),
+            angles_pry=(205, 71, 10),
+            samples=tuple(
+                SemgSample(channels=(120, 121, 125, 121, 125, 134, 130, 122))
+                for _ in range(10)
+            ),
+            battery_level=82,
+        )
+        app.handle_ui_message(
+            UiMessage("semg_frame", (bt11_frame, "2026-11-21T10:00:02.000000Z"))
+        )
+        assert app.semg_packets_var.get() == "11"
+        assert app.semg_timestamp_var.get() == "153016"
+        assert app.semg_accel_var.get() == "1, 111, 121"
+        assert app.semg_gyro_var.get() == "127, 127, 127"
+        assert app.semg_angles_var.get() == "205, 71, 10"
+        assert app.semg_battery_var.get() == "82%"
+        assert app.semg_channel_vars[0].get() == "120"
+        assert app.semg_channel_vars[5].get() == "134"
 
         app.person_id_var.set("2")
         app.sentence_id_var.set("esl-003")
@@ -228,6 +264,18 @@ def test_gui_keep_and_discard_buttons_update_metadata_and_index(tmp_path: Path) 
             mpath = w.metadata_path
 
         app = SawtCollectorApp(root)
+        assert not hasattr(app, "duration_entry")
+        assert not hasattr(app, "duration_var")
+        assert not hasattr(app, "open_semg_btn")
+        assert not hasattr(app, "open_semg_window")
+        assert not hasattr(app, "all_check")
+        assert not hasattr(app, "hide_unnamed_check")
+        assert not hasattr(app, "sample_name_entry")
+        assert not hasattr(app, "sample_name_var")
+        assert not hasattr(app, "attach_label_btn")
+        assert app._selected_folder_structure() == "sentence_person_takes"
+        app.folder_structure_var.set("Person > Sentence > Takes")
+        assert app._selected_folder_structure() == "person_sentence_takes"
         app.output_dir_var.set(str(tmp_path))
         app.handle_ui_message(
             UiMessage(
@@ -248,6 +296,21 @@ def test_gui_keep_and_discard_buttons_update_metadata_and_index(tmp_path: Path) 
 
         app._mark_last_quality("discarded")
         assert app.last_quality_var.get() == "DISCARDED"
+
+        # Person Profiles window saves to persons.csv and updates Person #
+        win = app.open_profiles_window()
+        win.person_num_var.set("3")
+        win.name_var.set("Sara")
+        win.gender_var.set("Female")
+        win.height_var.set("165")
+        win.size_var.set("Small")
+        win.age_var.set("22")
+        saved = win.save_profile()
+        assert saved is not None
+        assert saved.participant_code == "P03"
+        assert app.person_id_var.get() == "3"
+        assert (tmp_path / "persons.csv").is_file()
+        win.close()
         import json
 
         meta = json.loads(mpath.read_text(encoding="utf-8"))
