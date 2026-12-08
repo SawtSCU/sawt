@@ -74,6 +74,14 @@ public class OneTimeTokenService {
         return token.getUserId();
     }
 
+    /**
+     * Marks all active (unused) tokens of the given type for a user as consumed.
+     */
+    @Transactional
+    public void invalidateActiveTokens(UUID userId, String type) {
+        oneTimeTokenRepository.markAllUsedByUserIdAndType(userId, type, Instant.now());
+    }
+
     private static ApiException invalidOrExpiredToken() {
         return new ApiException(
                 HttpStatus.BAD_REQUEST,

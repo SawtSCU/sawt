@@ -3,6 +3,7 @@ package com.sawt.auth;
 import com.sawt.auth.dto.AuthSuccessResponse;
 import com.sawt.auth.dto.DeviceDto;
 import com.sawt.auth.dto.ForgotPasswordRequest;
+import com.sawt.auth.dto.GoogleAuthRequest;
 import com.sawt.auth.dto.LoginRequest;
 import com.sawt.auth.dto.LogoutRequest;
 import com.sawt.auth.dto.MessageResponse;
@@ -24,6 +25,8 @@ import com.sawt.common.security.JwtProperties;
 import com.sawt.common.security.JwtService;
 import com.sawt.user.UserService;
 import com.sawt.user.dto.DeviceRegistrationCommand;
+import com.sawt.user.dto.GoogleUserProvisionCommand;
+import com.sawt.user.dto.GoogleUserProvisionResult;
 import com.sawt.user.dto.UserCredentialsView;
 import com.sawt.user.dto.UserSummaryDto;
 import org.springframework.context.ApplicationEventPublisher;
@@ -58,6 +61,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final JwtProperties jwtProperties;
+    private final GoogleIdTokenVerifier googleIdTokenVerifier;
 
     public AuthService(
             UserService userService,
@@ -66,7 +70,8 @@ public class AuthService {
             ApplicationEventPublisher eventPublisher,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
-            JwtProperties jwtProperties
+            JwtProperties jwtProperties,
+            GoogleIdTokenVerifier googleIdTokenVerifier
     ) {
         this.userService = userService;
         this.tokenService = tokenService;
@@ -75,6 +80,7 @@ public class AuthService {
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.jwtProperties = jwtProperties;
+        this.googleIdTokenVerifier = googleIdTokenVerifier;
     }
 
     /**
@@ -192,34 +198,49 @@ public class AuthService {
             );
         }
 
-        DeviceDto deviceDto = request.device();
-        UUID internalDeviceId = userService.registerOrUpdateDevice(
-                credentials.userId(),
-                new DeviceRegistrationCommand(
-                        deviceDto.deviceId(),
-                        deviceDto.platform(),
-                        deviceDto.name(),
-                        deviceDto.pushToken()
+        AuditContext.userId(credentials.userId());
+
+        return issueSession(credentials.userId(), request.device());
+    }
+
+    /**
+     * Verifies a mobile-issued Google OIDC ID token, resolves or provisions the user account
+     * (with pre-hijacking protection on unverified email collisions), registers the device,
+     * and issues a Sawt access JWT and rotating refresh-token family.
+     */
+    @Transactional
+    @Audited(
+            value = AuditEventType.LOGIN_SUCCESS,
+            onFailure = AuditEventType.LOGIN_FAILED,
+            metadata = "provider='google',deviceId=#request.device().deviceId().toString()"
+    )
+    public AuthSuccessResponse loginWithGoogle(GoogleAuthRequest request) {
+        AuditContext.meta("provider", "google");
+        GoogleUserClaims claims = googleIdTokenVerifier.verify(request.idToken());
+        String[] resolvedNames = resolveNameParts(claims);
+
+        GoogleUserProvisionResult provisionResult = userService.findOrProvisionGoogleUser(
+                new GoogleUserProvisionCommand(
+                        claims.sub(),
+                        claims.email(),
+                        resolvedNames[0],
+                        resolvedNames[1],
+                        claims.pictureUrl()
                 )
         );
 
-        String accessToken = jwtService.issueAccessToken(credentials.userId());
-        TokenService.IssuedRefreshToken issuedRefresh =
-                tokenService.issueNewFamily(credentials.userId(), internalDeviceId);
-        UserSummaryDto userSummary = userService.getUserSummary(credentials.userId());
+        if (provisionResult.clearedUnverifiedPassword()) {
+            oneTimeTokenService.invalidateActiveTokens(
+                    provisionResult.userId(),
+                    OneTimeToken.TYPE_EMAIL_VERIFICATION
+            );
+        }
 
-        AuditContext.userId(credentials.userId());
+        AuditContext.userId(provisionResult.userId());
+        AuditContext.meta("newlyCreated", provisionResult.newlyCreated());
+        AuditContext.meta("linkedExisting", provisionResult.linkedExisting());
 
-        return new AuthSuccessResponse(
-                new AuthSuccessResponse.AuthData(
-                        accessToken,
-                        jwtProperties.accessTokenTtlSeconds(),
-                        issuedRefresh.rawToken(),
-                        issuedRefresh.expiresInSeconds(),
-                        userSummary
-                ),
-                null
-        );
+        return issueSession(provisionResult.userId(), request.device());
     }
 
     /**
@@ -268,6 +289,10 @@ public class AuthService {
     public MessageResponse forgotPassword(ForgotPasswordRequest request) {
         String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
         userService.findCredentialsByEmail(normalizedEmail).ifPresent(creds -> {
+            // Google-only accounts have no local password; avoid issuing a password-reset token
+            if (creds.passwordHash() == null) {
+                return;
+            }
             String rawToken = oneTimeTokenService.issueToken(creds.userId(), OneTimeToken.TYPE_PASSWORD_RESET);
             eventPublisher.publishEvent(NotificationRequested.of(
                     NotificationType.PASSWORD_RESET,
@@ -310,6 +335,47 @@ public class AuthService {
         AuditContext.userId(userId);
 
         return new MessageResponse("Password reset successfully.");
+    }
+
+    private AuthSuccessResponse issueSession(UUID userId, DeviceDto deviceDto) {
+        UUID internalDeviceId = userService.registerOrUpdateDevice(
+                userId,
+                new DeviceRegistrationCommand(
+                        deviceDto.deviceId(),
+                        deviceDto.platform(),
+                        deviceDto.name(),
+                        deviceDto.pushToken()
+                )
+        );
+
+        String accessToken = jwtService.issueAccessToken(userId);
+        TokenService.IssuedRefreshToken issuedRefresh =
+                tokenService.issueNewFamily(userId, internalDeviceId);
+        UserSummaryDto userSummary = userService.getUserSummary(userId);
+
+        return new AuthSuccessResponse(
+                new AuthSuccessResponse.AuthData(
+                        accessToken,
+                        jwtProperties.accessTokenTtlSeconds(),
+                        issuedRefresh.rawToken(),
+                        issuedRefresh.expiresInSeconds(),
+                        userSummary
+                ),
+                null
+        );
+    }
+
+    private static String[] resolveNameParts(GoogleUserClaims claims) {
+        String given = claims.givenName();
+        String family = claims.familyName();
+        if ((given == null || given.isBlank()) && claims.fullName() != null && !claims.fullName().isBlank()) {
+            String[] parts = claims.fullName().trim().split("\\s+", 2);
+            given = parts[0];
+            if ((family == null || family.isBlank()) && parts.length > 1) {
+                family = parts[1];
+            }
+        }
+        return new String[]{given, family};
     }
 
     private static ApiException invalidCredentials() {

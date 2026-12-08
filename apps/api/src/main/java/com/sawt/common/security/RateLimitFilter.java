@@ -39,6 +39,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private static final Set<String> RATE_LIMITED_PATHS = Set.of(
             "/api/v1/auth/signup",
             "/api/v1/auth/login",
+            "/api/v1/auth/google",
             "/api/v1/auth/refresh",
             "/api/v1/auth/forgot-password",
             "/api/v1/auth/resend-verification"

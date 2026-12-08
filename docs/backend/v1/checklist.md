@@ -61,7 +61,7 @@ Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design &
   - [x] Implement `RefreshToken` and `OneTimeToken` JPA entities and repositories in `com.sawt.auth`.
   - [x] Implement `AuthService` and `TokenService` with atomic rotating opaque refresh tokens (hashed) and revocation.
   - [x] Add `AuthController` exposing signup, login, refresh, logout, email verification, resend verification, forgot-password, and reset-password endpoints with slice DTOs.
-  - [ ] Implement Google Sign-In (`POST /api/v1/auth/google`) _(deferred to post-V1; `users.google_sub` and OpenAPI route already exist)_.
+  - [x] Implement Google Sign-In (`POST /api/v1/auth/google`) _(mobile OIDC ID token verification via `NimbusGoogleIdTokenVerifier`, `UserService.findOrProvisionGoogleUser`, pre-hijacking protection, and OpenAPI/test coverage)_.
   - [x] Provide a development mail-capture option for email-dependent flows.
   - [x] Define production email delivery.
   - [x] Ensure forgot-password responses do not reveal whether an account exists.
@@ -95,7 +95,7 @@ Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design &
 - **Rate Limiting & Audit Logging**: In-memory Bucket4j token-bucket rate limiting (`RateLimitFilter` using `ConcurrentHashMap`) protects auth endpoints and emits `429 RATE_LIMITED` responses; `AuditService` records security events to `audit_log` without leaking secrets.
 - **JWT Signing (Gap)**: `JwtService` currently signs access tokens with symmetric **HS256** (`sawt.jwt.secret`); `decisions-and-flows.md` specifies asymmetric **RS256/ES256** signing with key rotation.
 - **CORS (Gap)**: No `CorsConfigurationSource` or `.cors(...)` configuration is currently present in `SecurityConfig`.
-- **Google Sign-In (Deferred)**: `POST /api/v1/auth/google` is defined in `contracts/openapi.yml` and backed by `users.google_sub`, but endpoint/service implementation is deferred to post-V1.
+- **Google Sign-In (Implemented)**: `POST /api/v1/auth/google` verifies mobile-issued Google OIDC ID tokens locally via JWKS (`NimbusGoogleIdTokenVerifier`), auto-provisions or safely links accounts, and issues Sawt access/refresh token pairs.
 
 ## Phase 1 Completion Criteria
 

@@ -18,7 +18,8 @@ This document is the engineering rationale and Graduation Project (GP) defense r
 - [8. Mobile Credential Storage & Offline Session Handling](#8-mobile-credential-storage--offline-session-handling)
 - [9. Dual-Transaction Security Auditing, PII Masking & Retention](#9-dual-transaction-security-auditing-pii-masking--retention)
 - [10. Reliable Notification Delivery (Transactional Outbox + RabbitMQ)](#10-reliable-notification-delivery-transactional-outbox--rabbitmq)
-- [11. References](#11-references)
+- [11. Mobile Google OIDC Authentication & Account Linking](#11-mobile-google-oidc-authentication--account-linking)
+- [12. References](#12-references)
 
 ---
 
@@ -537,7 +538,28 @@ sequenceDiagram
 
 ---
 
-## 11. References
+## 11. Mobile Google OIDC Authentication & Account Linking
+
+### 11.1 What It Is
+
+Mobile-native Google Sign-In uses **OpenID Connect (OIDC) ID Tokens** obtained directly on the device (via Android Credential Manager / Google Sign-In SDK) rather than browser-based OAuth2 redirect flows (`oauth2Login()`). The mobile client sends the signed RS256 ID token and `DeviceDto` to `POST /api/v1/auth/google`, and the backend verifies the token locally against Google's JWKS before issuing Sawt's own Access JWT + rotating Refresh Token pair.
+
+### 11.2 Our Decision & Handling Techniques
+
+1. **Local JWKS Signature & Claim Verification (`NimbusGoogleIdTokenVerifier`):**
+   - Pins `RS256` against `https://www.googleapis.com/oauth2/v3/certs` (preventing algorithm-confusion attacks).
+   - Enforces `exp`/`nbf` timestamps, issuer allow-list (`https://accounts.google.com` and `accounts.google.com`), configured audience (`sawt.auth.google.client-ids`), and `email_verified = true`.
+   - Fails closed with `503 GOOGLE_AUTH_NOT_CONFIGURED` if no client IDs are configured.
+2. **Account Linking & Pre-Hijacking Protection (`UserService.findOrProvisionGoogleUser`):**
+   - **Existing `google_sub`:** Logs into the linked user directly.
+   - **Verified email match (`email_verified = true`, `google_sub = NULL`):** Auto-links `google_sub` so the user can sign in with either password or Google.
+   - **Unverified email match (`email_verified = false`, `google_sub = NULL`):** Links `google_sub`, marks `email_verified = true`, **clears `password_hash = NULL`**, and invalidates pending `EMAIL_VERIFICATION` tokens so an attacker who pre-registered the email cannot retain password access.
+   - **Conflicting `google_sub`:** Rejects with `409 GOOGLE_ACCOUNT_CONFLICT`.
+3. **Google-Only Password Reset Guard:** `AuthService.forgotPassword` skips issuing a `PASSWORD_RESET` token when `password_hash == null` while returning the same generic `200 OK` anti-enumeration response.
+
+---
+
+## 12. References
 
 - [RFC 9106: Argon2 Memory-Hard Function for Password Hashing](https://www.rfc-editor.org/rfc/rfc9106.html)
 - [RFC 7515: JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515.html) & [RFC 8725: JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html)

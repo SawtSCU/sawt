@@ -108,6 +108,66 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimitedError"
 
+  /auth/google:
+    post:
+      summary: Mobile Google Sign-In
+      description: >
+        Authenticates or auto-provisions a user using a Google OIDC ID token obtained by the
+        mobile app (Android Credential Manager / iOS Google Sign-In). Verifies the RS256 signature
+        against Google's JWKS, checks issuer, audience, expiry, and `email_verified=true`,
+        links matching accounts safely (clearing unverified password hashes to prevent pre-hijacking),
+        and issues a Sawt access JWT and rotating refresh token.
+      operationId: googleLogin
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GoogleAuthRequest"
+      responses:
+        "200":
+          description: Google authentication successful.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSuccessResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          description: Invalid, expired, or unverified Google ID token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: INVALID_GOOGLE_TOKEN
+                message: Invalid or expired Google ID token.
+                requestId: 7f3c-8a1b
+        "409":
+          description: Email is already linked to a different Google account.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: GOOGLE_ACCOUNT_CONFLICT
+                message: This email is already linked to another Google account.
+                requestId: 7f3c-8a1b
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "503":
+          description: Google authentication is not configured on the server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: GOOGLE_AUTH_NOT_CONFIGURED
+                message: Google authentication is not configured.
+                requestId: 7f3c-8a1b
+
   /auth/refresh:
     post:
       summary: Refresh access token
@@ -603,6 +663,19 @@ components:
             requestId: 7f3c-8a1b
 
   schemas:
+    GoogleAuthRequest:
+      type: object
+      required:
+        - idToken
+        - device
+      properties:
+        idToken:
+          type: string
+          description: Google OIDC ID token JWT obtained from the mobile Credential Manager / Google Sign-In SDK.
+          example: eyJhbGciOiJSUzI1NiIsImtpZCI6Ij...
+        device:
+          $ref: "#/components/schemas/DeviceDto"
+
     DeviceDto:
       type: object
       required:

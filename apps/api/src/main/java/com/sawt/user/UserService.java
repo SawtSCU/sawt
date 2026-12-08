@@ -1,6 +1,9 @@
 package com.sawt.user;
 
+import com.sawt.common.exception.ApiException;
 import com.sawt.user.dto.DeviceRegistrationCommand;
+import com.sawt.user.dto.GoogleUserProvisionCommand;
+import com.sawt.user.dto.GoogleUserProvisionResult;
 import com.sawt.user.dto.SetupStatusResponse;
 import com.sawt.user.dto.SetupStep;
 import com.sawt.user.dto.UpdateOnboardingProfileRequest;
@@ -9,6 +12,7 @@ import com.sawt.user.dto.UpdateSetupStatusRequest;
 import com.sawt.user.dto.UserCredentialsView;
 import com.sawt.user.dto.UserProfileResponse;
 import com.sawt.user.dto.UserSummaryDto;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -79,6 +83,57 @@ public class UserService {
         setupProgressRepository.save(setupProgress);
 
         return Optional.of(userId);
+    }
+
+    /**
+     * Resolves an existing Google user by {@code google_sub}, links a matching email account
+     * (clearing any unverified password hash to prevent pre-hijacking), or atomically provisions
+     * a new {@code User}, {@code UserProfile}, and initial {@code SetupProgress}.
+     *
+     * @param command verified Google identity claims
+     * @return provisioning result indicating the user UUID and whether the account was created or linked
+     * @throws ApiException with {@code 409 CONFLICT} if the email is already linked to a different Google {@code sub}
+     */
+    @Transactional
+    public GoogleUserProvisionResult findOrProvisionGoogleUser(GoogleUserProvisionCommand command) {
+        Optional<User> byGoogleSub = userRepository.findByGoogleSub(command.googleSub());
+        if (byGoogleSub.isPresent()) {
+            return new GoogleUserProvisionResult(byGoogleSub.get().getId(), false, false, false);
+        }
+
+        String normalizedEmail = normalizeEmail(command.email());
+        Optional<User> byEmail = userRepository.findByEmailIgnoreCase(normalizedEmail);
+        if (byEmail.isPresent()) {
+            User existing = byEmail.get();
+            if (existing.getGoogleSub() != null && !existing.getGoogleSub().equals(command.googleSub())) {
+                throw new ApiException(
+                        HttpStatus.CONFLICT,
+                        "GOOGLE_ACCOUNT_CONFLICT",
+                        "This email is already linked to another Google account."
+                );
+            }
+            boolean wasUnverified = !existing.isEmailVerified();
+            existing.linkGoogleAccount(command.googleSub(), Instant.now(), wasUnverified);
+            userRepository.save(existing);
+            return new GoogleUserProvisionResult(existing.getId(), false, true, wasUnverified);
+        }
+
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.now();
+        User user = User.createGoogleUser(userId, normalizedEmail, command.googleSub(), now);
+        userRepository.save(user);
+
+        String safeFirstName = sanitizeNamePart(command.firstName(), emailLocalPart(normalizedEmail));
+        String safeLastName = sanitizeNamePart(command.lastName(), "User");
+        String safePictureUrl = sanitizePictureUrl(command.pictureUrl(), safeFirstName, safeLastName);
+
+        UserProfile profile = new UserProfile(userId, safeFirstName, safeLastName, safePictureUrl);
+        userProfileRepository.save(profile);
+
+        SetupProgress setupProgress = new SetupProgress(userId);
+        setupProgressRepository.save(setupProgress);
+
+        return new GoogleUserProvisionResult(userId, true, false, false);
     }
 
     /**
@@ -280,5 +335,28 @@ public class UserService {
         String fullName = firstName.trim() + " " + lastName.trim();
         String encoded = URLEncoder.encode(fullName, StandardCharsets.UTF_8);
         return "https://ui-avatars.com/api/?name=" + encoded;
+    }
+
+    private static String sanitizeNamePart(String raw, String fallback) {
+        String candidate = (raw != null && !raw.isBlank()) ? raw.trim() : fallback;
+        if (candidate == null || candidate.isBlank()) {
+            candidate = "User";
+        }
+        return candidate.length() > 50 ? candidate.substring(0, 50) : candidate;
+    }
+
+    private static String emailLocalPart(String normalizedEmail) {
+        int atIndex = normalizedEmail.indexOf('@');
+        return atIndex > 0 ? normalizedEmail.substring(0, atIndex) : "User";
+    }
+
+    private static String sanitizePictureUrl(String pictureUrl, String firstName, String lastName) {
+        if (pictureUrl != null && !pictureUrl.isBlank()) {
+            String trimmed = pictureUrl.trim();
+            if (trimmed.startsWith("https://") && trimmed.length() <= 512) {
+                return trimmed;
+            }
+        }
+        return buildDefaultAvatarUrl(firstName, lastName);
     }
 }
