@@ -40,6 +40,7 @@ class JwtServiceTest {
         assertThat(jwt.getClaims().get(JwtClaimNames.ISS)).isEqualTo("sawt-api");
         assertThat(jwt.getAudience()).contains("sawt-clients");
         assertThat(jwt.getHeaders()).containsEntry("alg", "HS256");
+        assertThat(jwt.getHeaders()).containsEntry("kid", "sawt-hs256-v1");
     }
 
     @Test

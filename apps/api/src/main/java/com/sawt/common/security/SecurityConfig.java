@@ -33,10 +33,16 @@ public class SecurityConfig {
 
     private final ObjectMapper objectMapper;
     private final RateLimitFilter rateLimitFilter;
+    private final SyncPayloadSizeFilter syncPayloadSizeFilter;
 
-    public SecurityConfig(ObjectMapper objectMapper, RateLimitFilter rateLimitFilter) {
+    public SecurityConfig(
+            ObjectMapper objectMapper,
+            RateLimitFilter rateLimitFilter,
+            SyncPayloadSizeFilter syncPayloadSizeFilter
+    ) {
         this.objectMapper = objectMapper;
         this.rateLimitFilter = rateLimitFilter;
+        this.syncPayloadSizeFilter = syncPayloadSizeFilter;
     }
 
     /**
@@ -48,6 +54,7 @@ public class SecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(syncPayloadSizeFilter, UsernamePasswordAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth
                         // Public system health checks and OpenAPI / Swagger documentation
                         .requestMatchers(
@@ -70,7 +77,8 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/api/v1/auth/logout",
                                 "/api/v1/me",
-                                "/api/v1/users/me/**")
+                                "/api/v1/users/me/**",
+                                "/api/v1/sync/upload")
                         .authenticated()
                         // Fail-closed default: block any unmapped endpoints by default
                         .anyRequest().denyAll())

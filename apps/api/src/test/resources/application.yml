@@ -43,6 +43,7 @@ sawt:
     audience: sawt-clients
     access-token-ttl-seconds: 900
     secret: test-only-super-secret-key-at-least-32-bytes-long!
+    key-id: sawt-hs256-v1
   rate-limit:
     enabled: true
     auth-capacity: 25

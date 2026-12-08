@@ -1,0 +1,9 @@
+bucket_definitions:
+  user_data:
+    parameters: SELECT request.user_id() AS user_id
+    data:
+      - SELECT * FROM phrase_groups WHERE user_id = bucket.user_id AND deleted_at IS NULL
+      - SELECT * FROM favorite_phrases WHERE user_id = bucket.user_id AND deleted_at IS NULL
+      - SELECT * FROM user_settings WHERE user_id = bucket.user_id AND deleted_at IS NULL
+      - SELECT * FROM emergency_config WHERE user_id = bucket.user_id AND deleted_at IS NULL
+      - SELECT * FROM emergency_contacts WHERE user_id = bucket.user_id AND deleted_at IS NULL

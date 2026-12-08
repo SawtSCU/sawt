@@ -68,7 +68,9 @@ public class JwtService {
                 .jwtID(UUID.randomUUID().toString())
                 .build();
 
-        JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.HS256).build();
+        JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.HS256)
+                .keyID(properties.keyId())
+                .build();
 
         SignedJWT signedJWT = new SignedJWT(header, claimsSet);
         try {

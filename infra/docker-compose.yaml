@@ -8,6 +8,7 @@ services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
+    command: ["postgres", "-c", "wal_level=logical"]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-sawt}
       POSTGRES_USER: ${POSTGRES_USER:-sawt}
@@ -100,7 +101,46 @@ services:
       retries: 10
       start_period: 40s
 
+  powersync-storage:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POWERSYNC_STORAGE_DB:-powersync_storage}
+      POSTGRES_USER: ${POWERSYNC_STORAGE_USER:-powersync}
+      POSTGRES_PASSWORD: ${POWERSYNC_STORAGE_PASSWORD:-powersync}
+    volumes:
+      - powersync-storage-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  powersync:
+    image: journeyapps/powersync-service:latest
+    restart: unless-stopped
+    command: ["start", "-r", "unified"]
+    volumes:
+      - ./powersync/service.yaml:/config/service.yaml:ro
+      - ./powersync/sync-rules.yaml:/config/sync-rules.yaml:ro
+    environment:
+      POWERSYNC_CONFIG_PATH: /config/service.yaml
+      PS_SOURCE_URI: postgresql://${POSTGRES_USER:-sawt}:${POSTGRES_PASSWORD:-sawt}@postgres:5432/${POSTGRES_DB:-sawt}
+      PS_STORAGE_URI: postgresql://${POWERSYNC_STORAGE_USER:-powersync}:${POWERSYNC_STORAGE_PASSWORD:-powersync}@powersync-storage:5432/${POWERSYNC_STORAGE_DB:-powersync_storage}
+      PS_JWT_KID: ${JWT_KEY_ID:-sawt-hs256-v1}
+      PS_JWT_SECRET_B64URL: ${PS_JWT_SECRET_B64URL:-ZGV2LW9ubHktc3VwZXItc2VjcmV0LWtleS1hdC1sZWFzdC0zMi1ieXRlcy1sb25nIQ}
+    ports:
+      - "127.0.0.1:${POWERSYNC_PORT:-8081}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      powersync-storage:
+        condition: service_healthy
+      # api:
+      #   condition: service_healthy
+
 volumes:
   postgres-data:
   redis-data:
   rabbitmq-data:
+  powersync-storage-data:

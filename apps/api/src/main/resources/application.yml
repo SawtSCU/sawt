@@ -60,6 +60,7 @@ sawt:
     audience: ${JWT_AUDIENCE:sawt-clients}
     access-token-ttl-seconds: ${JWT_ACCESS_TTL:900}
     secret: ${JWT_SECRET:dev-only-super-secret-key-at-least-32-bytes-long!}
+    key-id: ${JWT_KEY_ID:sawt-hs256-v1}
   rate-limit:
     enabled: ${RATE_LIMIT_ENABLED:false}
     auth-capacity: ${RATE_LIMIT_AUTH_CAPACITY:10}
