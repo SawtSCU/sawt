@@ -22,10 +22,13 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Enforces the 256 KB maximum request body size on {@code POST /api/v1/sync/upload}.
+ * Enforces the 256 KB maximum request body size on
+ * {@code POST /api/v1/sync/upload}.
  * <p>
- * Handles both {@code Content-Length} headers and chunked transfer encoding by buffering up to
- * {@link #MAX_BYTES} + 1 bytes before controller deserialization, returning {@code 413 SYNC_BATCH_TOO_LARGE}
+ * Handles both {@code Content-Length} headers and chunked transfer encoding by
+ * buffering up to
+ * {@link #MAX_BYTES} + 1 bytes before controller deserialization, returning
+ * {@code 413 SYNC_BATCH_TOO_LARGE}
  * if exceeded.
  */
 @Component
@@ -47,8 +50,7 @@ public class SyncPayloadSizeFilter extends OncePerRequestFilter {
     protected void doFilterInternal(
             HttpServletRequest request,
             HttpServletResponse response,
-            FilterChain filterChain
-    ) throws ServletException, IOException {
+            FilterChain filterChain) throws ServletException, IOException {
         if (request.getContentLengthLong() > MAX_BYTES) {
             writePayloadTooLarge(response);
             return;
@@ -78,8 +80,7 @@ public class SyncPayloadSizeFilter extends OncePerRequestFilter {
                 response,
                 HttpStatus.CONTENT_TOO_LARGE,
                 "SYNC_BATCH_TOO_LARGE",
-                "Sync upload batch exceeds the 256 KB maximum payload size."
-        );
+                "Sync upload batch exceeds the 256 KB maximum payload size.");
     }
 
     private static final class CachedBodyRequestWrapper extends HttpServletRequestWrapper {

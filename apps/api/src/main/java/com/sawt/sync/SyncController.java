@@ -25,8 +25,7 @@ public class SyncController {
     @PostMapping("/upload")
     public SyncUploadResponse upload(
             @AuthenticationPrincipal Jwt jwt,
-            @Valid @RequestBody SyncUploadRequest request
-    ) {
+            @Valid @RequestBody SyncUploadRequest request) {
         return syncUploadService.upload(JwtUtils.userId(jwt), request);
     }
 }

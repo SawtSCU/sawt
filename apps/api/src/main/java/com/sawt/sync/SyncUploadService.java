@@ -37,8 +37,7 @@ public class SyncUploadService {
     SyncUploadService(
             UserService userService,
             LwwResolver lwwResolver,
-            List<SyncEntityHandler> handlers
-    ) {
+            List<SyncEntityHandler> handlers) {
         this.userService = userService;
         this.lwwResolver = lwwResolver;
         this.handlersByEntity = handlers.stream()
@@ -46,11 +45,14 @@ public class SyncUploadService {
     }
 
     /**
-     * Applies a batch of offline client mutations atomically in a single transaction.
+     * Applies a batch of offline client mutations atomically in a single
+     * transaction.
      *
-     * @param userId authenticated user UUID from the verified JWT {@code sub} claim
+     * @param userId  authenticated user UUID from the verified JWT {@code sub}
+     *                claim
      * @param request validated upload batch payload
-     * @return per-deduplicated-record LWW outcome ({@code APPLIED} or {@code STALE})
+     * @return per-deduplicated-record LWW outcome ({@code APPLIED} or
+     *         {@code STALE})
      */
     @Transactional
     public SyncUploadResponse upload(UUID userId, SyncUploadRequest request) {
@@ -58,11 +60,11 @@ public class SyncUploadService {
             throw new ApiException(
                     HttpStatus.CONTENT_TOO_LARGE,
                     "SYNC_BATCH_TOO_LARGE",
-                    "Sync upload batch exceeds the maximum of " + MAX_OPERATIONS_PER_BATCH + " operations."
-            );
+                    "Sync upload batch exceeds the maximum of " + MAX_OPERATIONS_PER_BATCH + " operations.");
         }
 
-        // Guard against still-valid JWTs whose user row was erased via DELETE /api/v1/users/me
+        // Guard against still-valid JWTs whose user row was erased via DELETE
+        // /api/v1/users/me
         if (!userService.userExists(userId)) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "User account no longer exists.");
         }
@@ -80,17 +82,15 @@ public class SyncUploadService {
                 throw new ApiException(
                         HttpStatus.NOT_FOUND,
                         "SYNC_ENTITY_NOT_FOUND",
-                        "Unsupported sync entity: " + op.entity()
-                );
+                        "Unsupported sync entity: " + op.entity());
             }
 
             Instant clampedTs = lwwResolver.clampAndValidate(op.clientUpdatedAt(), serverNow);
             EntityRecordKey key = new EntityRecordKey(op.entity(), op.id());
             PendingOp candidate = new PendingOp(handler, op, clampedTs);
 
-            deduplicated.merge(key, candidate, (existing, incoming) ->
-                    !incoming.clampedTs().isBefore(existing.clampedTs()) ? incoming : existing
-            );
+            deduplicated.merge(key, candidate,
+                    (existing, incoming) -> !incoming.clampedTs().isBefore(existing.clampedTs()) ? incoming : existing);
         }
 
         List<SyncOperationResult> results = new ArrayList<>(deduplicated.size());
@@ -103,7 +103,9 @@ public class SyncUploadService {
         return new SyncUploadResponse(results);
     }
 
-    private record EntityRecordKey(String entity, UUID id) {}
+    private record EntityRecordKey(String entity, UUID id) {
+    }
 
-    private record PendingOp(SyncEntityHandler handler, SyncOperation op, Instant clampedTs) {}
+    private record PendingOp(SyncEntityHandler handler, SyncOperation op, Instant clampedTs) {
+    }
 }
