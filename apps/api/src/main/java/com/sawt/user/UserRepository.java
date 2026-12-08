@@ -25,4 +25,12 @@ interface UserRepository extends JpaRepository<User, UUID> {
      * @return {@code true} if an account exists with this email, {@code false} otherwise
      */
     boolean existsByEmailIgnoreCase(String email);
+
+    /**
+     * Finds a user by their Google OIDC subject identifier ({@code sub}).
+     *
+     * @param googleSub Google subject identifier
+     * @return optional containing the user if found
+     */
+    Optional<User> findByGoogleSub(String googleSub);
 }

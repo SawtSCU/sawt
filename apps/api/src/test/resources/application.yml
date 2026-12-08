@@ -29,6 +29,14 @@ management:
       enabled: false
 
 sawt:
+  auth:
+    google:
+      client-ids:
+        - test-google-web-client-id.apps.googleusercontent.com
+      jwk-set-uri: https://www.googleapis.com/oauth2/v3/certs
+      allowed-issuers:
+        - https://accounts.google.com
+        - accounts.google.com
   mail:
     from: noreply@sawt.app
   notification:

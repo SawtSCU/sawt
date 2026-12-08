@@ -61,10 +61,43 @@ class User {
         this.updatedAt = now;
     }
 
+    /**
+     * Creates a Google-authenticated user with a verified email and no local password hash.
+     */
+    static User createGoogleUser(UUID id, String email, String googleSub, Instant now) {
+        User user = new User();
+        user.id = id;
+        user.email = email;
+        user.passwordHash = null;
+        user.googleSub = googleSub;
+        user.emailVerified = true;
+        user.emailVerifiedAt = now;
+        user.createdAt = now;
+        user.updatedAt = now;
+        return user;
+    }
+
     UUID getId() { return id; }
     String getEmail() { return email; }
     String getPasswordHash() { return passwordHash; }
+    String getGoogleSub() { return googleSub; }
     boolean isEmailVerified() { return emailVerified; }
+
+    /**
+     * Links a verified Google {@code sub} to this user account.
+     * If the email was not yet verified, marks it verified and optionally clears any unverified
+     * password hash to prevent account pre-hijacking.
+     */
+    void linkGoogleAccount(String googleSub, Instant now, boolean clearUnverifiedPassword) {
+        this.googleSub = googleSub;
+        if (!this.emailVerified) {
+            this.emailVerified = true;
+            this.emailVerifiedAt = now;
+            if (clearUnverifiedPassword) {
+                this.passwordHash = null;
+            }
+        }
+    }
 
     /**
      * Marks the user's email address as verified, recording the verification timestamp.

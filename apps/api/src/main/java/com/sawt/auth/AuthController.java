@@ -2,6 +2,7 @@ package com.sawt.auth;
 
 import com.sawt.auth.dto.AuthSuccessResponse;
 import com.sawt.auth.dto.ForgotPasswordRequest;
+import com.sawt.auth.dto.GoogleAuthRequest;
 import com.sawt.auth.dto.LoginRequest;
 import com.sawt.auth.dto.LogoutRequest;
 import com.sawt.auth.dto.MessageResponse;
@@ -53,6 +54,11 @@ public class AuthController {
     @PostMapping("/login")
     public AuthSuccessResponse login(@Valid @RequestBody LoginRequest request) {
         return authService.login(request);
+    }
+
+    @PostMapping("/google")
+    public AuthSuccessResponse googleLogin(@Valid @RequestBody GoogleAuthRequest request) {
+        return authService.loginWithGoogle(request);
     }
 
     @PostMapping("/refresh")
