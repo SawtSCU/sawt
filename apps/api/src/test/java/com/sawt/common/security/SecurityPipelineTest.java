@@ -186,7 +186,11 @@ class SecurityPipelineTest {
     @Test
     @DisplayName("POST /.well-known/jwks.json should be denied by fail-closed security config")
     void jwksPostIsDenied() throws Exception {
-        mockMvc.perform(post("/.well-known/jwks.json"))
+        UUID userId = UUID.randomUUID();
+        String token = jwtService.issueAccessToken(userId);
+
+        mockMvc.perform(post("/.well-known/jwks.json")
+                .header("Authorization", "Bearer " + token))
             .andExpect(status().isForbidden());
     }
 }
