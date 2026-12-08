@@ -307,27 +307,26 @@ A JSON Web Token (JWT) consists of `Header.Payload.Signature`. The signature pro
 
 In Phase 1, `apps/api` is a single Spring Boot service that both issues and verifies JWTs. However, in Phase 3+, Sawt introduces a separate **Python Model Worker** (`apps/model-worker`) and potential downstream services that need to verify JWTs without being able to mint fake tokens.
 
-### 6.3 Our Decision & Migration Path
+### 6.3 Our Decision & Implementation
 
-- **Current V1 Implementation (`HS256`):** `JwtService` currently signs and verifies JWTs using HMAC-SHA256 with a 256-bit secret injected via environment variable (`sawt.jwt.secret`).
-- **Planned Architecture Upgrade (`RS256` / `ES256` with `kid` Rotation — Tracked in [checklist.md](checklist.md)):**
-  1. **Private Key Isolation:** Only `com.sawt.auth` holds the private key to mint JWTs.
-  2. **Public Key Verification (JWKS):** Resource services verify tokens using the public key only. Even if the Python worker is compromised, it cannot forge admin or other users' JWTs.
-  3. **Zero-Downtime Key Rotation (`kid`):** Each JWT header includes a Key ID (`kid`). During rotation, the verifier trusts both `kid=v1` and `kid=v2` for 15 minutes until all `v1` access tokens expire, then retires `v1`.
-  4. **Algorithm Pinning:** Verifiers explicitly enforce an allow-list of algorithms (rejecting `"alg": "none"` and blocking RSA-public-key-as-HMAC-secret algorithm confusion attacks per [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html)).
+- **Implemented Asymmetric Signing (`RS256` with `kid` Rotation & JWKS):** `JwtService` signs and verifies access JWTs using **RSA-2048 (`RS256`)** backed by `JwtProperties` (`sawt.jwt.private-key`, `sawt.jwt.key-id`, `sawt.jwt.allow-ephemeral-key`, `sawt.jwt.previous-public-keys`) and `JwtKeyMaterial`:
+  1. **Private Key Isolation:** Only `apps/api` holds the PKCS#8 private key (`JWT_PRIVATE_KEY`) to mint JWTs; the matching `RSAPublicKey` is derived mathematically from the `RSAPrivateCrtKey` so keypairs can never drift out of sync. (Local dev/tests can opt into `allow-ephemeral-key: true`; production fails fast if no private key is supplied.)
+  2. **Public Key Verification (JWKS):** `JwksController` (`GET /.well-known/jwks.json`) publishes the active and any retired public keys as an RFC 7517 JWK Set (`Cache-Control: max-age=300, public`). PowerSync and downstream services (such as `apps/model-worker`) verify tokens using only public keys and cannot forge tokens.
+  3. **Zero-Downtime Key Rotation (`kid`):** Each JWT header includes a Key ID (`kid`), defaulting to the RFC 7638 SHA-256 thumbprint of the public key. During rotation, `sawt.jwt.previous-public-keys` keeps the retired public key in both `/.well-known/jwks.json` and `JwtDecoder` until all prior 15-minute access tokens expire.
+  4. **Algorithm Pinning:** `JwtService.jwtDecoder()` uses Nimbus `JWSVerificationKeySelector` pinned strictly to `RS256` (rejecting `"alg": "none"` and blocking RSA-public-key-as-HMAC-secret algorithm confusion attacks per [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html)).
 
 ```mermaid
 flowchart LR
-    subgraph Symmetric["V1 Current: Symmetric (HS256)"]
+    subgraph Symmetric["Superseded: Symmetric (HS256)"]
         direction LR
         S1["Auth Slice"] -- "Signs with<br/>Shared Secret" --> JWT1["JWT"]
         JWT1 -- "Verifies with<br/>SAME Shared Secret" --> S2["API / Worker<br/>(Can also forge JWTs if compromised!)"]
     end
 
-    subgraph Asymmetric["Target Multi-Service: Asymmetric (RS256 / ES256)"]
+    subgraph Asymmetric["Implemented: Asymmetric (RS256 + JWKS)"]
         direction LR
-        A1["Auth Issuer<br/>(Holds Private Key)"] -- "Signs with<br/>Private Key (kid)" --> JWT2["JWT"]
-        JWT2 -- "Verifies with<br/>Public Key (JWKS)" --> A2["Spring Gateway & Python Worker<br/>(Cannot forge tokens)"]
+        A1["apps/api JwtService<br/>(Holds PKCS#8 Private Key)"] -- "Signs with<br/>Private Key (RS256 + kid)" --> JWT2["JWT"]
+        JWT2 -- "Verifies with<br/>Public Key (/.well-known/jwks.json)" --> A2["Spring Security, PowerSync & Worker<br/>(Cannot forge tokens)"]
     end
 ```
 

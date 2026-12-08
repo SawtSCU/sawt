@@ -82,6 +82,12 @@ services:
       RABBIT_PORT: "5672"
       RABBIT_USER: ${RABBIT_USER:-sawt}
       RABBIT_PASSWORD: ${RABBIT_PASSWORD:-sawt}
+      JWT_ISSUER: ${JWT_ISSUER:-sawt-api}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-sawt-clients}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-900}
+      JWT_KEY_ID: ${JWT_KEY_ID:-}
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-}
+      JWT_ALLOW_EPHEMERAL_KEY: ${JWT_ALLOW_EPHEMERAL_KEY:-true}
     ports:
       - "${API_PORT:-8080}:8080"
     depends_on:

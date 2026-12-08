@@ -43,8 +43,8 @@ Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design &
 
 - [ ] **Build the shared security & infrastructure kernel (`com.sawt.common`)**
   - [x] Implement Spring Security configuration (`SecurityFilterChain`) in `common.security`.
-  - [x] Implement Argon2id password hashing and HS256 JWT token handling/validation in `common.security`.
-  - [ ] Migrate JWT signing from HS256 to asymmetric signing (`RS256` or `ES256`) with key rotation support (per `decisions-and-flows.md`).
+  - [x] Implement Argon2id password hashing and RS256 JWT token handling/validation in `common.security`.
+  - [x] Migrate JWT signing from HS256 to asymmetric signing (`RS256`) with `kid` key rotation support and `GET /.well-known/jwks.json` (per `decisions-and-flows.md`).
   - [x] Implement global exception handling (`@ControllerAdvice`) and standardized `ErrorResponse` in `common.exception`.
   - [x] Configure in-memory Bucket4j rate limiting (`RateLimitFilter`) and hardened security audit event logging in `common.audit` (fail-closed auth events, `REQUIRES_NEW` for `LOGIN_FAILED`/`RATE_LIMIT_EXCEEDED`, secret redaction, 90-day retention).
   - [ ] Upgrade rate limiting from in-memory `ConcurrentHashMap` to Redis-backed Bucket4j if deploying multiple API instances.
@@ -106,7 +106,7 @@ Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design &
 - **JPA Auditing**: Entity timestamps (`created_at`, `updated_at`) are managed declaratively via Spring Data JPA Auditing (`@CreatedDate`, `@LastModifiedDate`, `@EntityListeners(AuditingEntityListener.class)`).
 - **Onboarding State Machine**: Enforced via the `SetupStep` enum state machine (`next()` and `canComplete()`), combined with `GET /api/v1/me` for profile and setup progress retrieval.
 - **Rate Limiting & Audit Logging**: In-memory Bucket4j token-bucket rate limiting (`RateLimitFilter` using `ConcurrentHashMap`) protects auth endpoints and emits `429 RATE_LIMITED` responses; `AuditService` records security events to `audit_log` without leaking secrets.
-- **JWT Signing (Gap)**: `JwtService` currently signs access tokens with symmetric **HS256** (`sawt.jwt.secret`); `decisions-and-flows.md` specifies asymmetric **RS256/ES256** signing with key rotation.
+- **JWT Signing**: `JwtService` signs access tokens with asymmetric **RS256** (`sawt.jwt.private-key`, optional `sawt.jwt.previous-public-keys` rotation) and publishes public keys at `GET /.well-known/jwks.json`.
 - **CORS (Gap)**: No `CorsConfigurationSource` or `.cors(...)` configuration is currently present in `SecurityConfig`.
 - **Google Sign-In (Deferred)**: `POST /api/v1/auth/google` is defined in `contracts/openapi.yml` and backed by `users.google_sub`, but endpoint/service implementation is deferred to post-V1.
 - **Multi-Factor Authentication (Deferred)**: TOTP MFA (`/api/v1/auth/mfa/setup`, `/verify`, `/disable`), single-use recovery codes, and step-up authentication are scoped as P1 (Phase 6), and passkeys/WebAuthn as P2 (Phase 8) in `decisions-and-flows.md`; not yet implemented in V1.

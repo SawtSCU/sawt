@@ -71,7 +71,7 @@ class AuditAspectTest {
     void fallsBackToAuthenticatedJwtSubjectWhenNoUserIdSpecified() {
         UUID jwtUserId = createTestUser();
         Jwt jwt = Jwt.withTokenValue("test-token")
-                .header("alg", "HS256")
+                .header("alg", "RS256")
                 .subject(jwtUserId.toString())
                 .issuedAt(Instant.now())
                 .expiresAt(Instant.now().plusSeconds(60))

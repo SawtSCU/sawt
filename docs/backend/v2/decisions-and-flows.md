@@ -152,7 +152,7 @@ Hand-written incremental pull engines are notorious for subtle bugs (out-of-orde
    - **Free New-Device Bootstrap:** When a user signs in on a new phone, PowerSync downloads their current bucket snapshot and then streams live changes automatically.
 3. **Custom Spring Security JWT / JWKS Auth Bridge (No External IdP):**
    - Sawt keeps its Phase 1 `com.sawt.auth` slice (Spring Security + Argon2id + 15-minute Access JWTs + DB-backed revocable `refresh_tokens` + `devices`).
-   - Spring Boot exposes a PowerSync-compatible token/JWKS bridge (`GET /.well-known/jwks.json` and `POST /api/v1/sync/token` or reusing the RS256/ES256 access JWT with `sub = user_id` and `aud = powersync`).
+   - Spring Boot exposes `GET /.well-known/jwks.json` (`JwksController`) and reuses the 15-minute `RS256` Access JWT (`sub = user_id`, `aud = sawt-clients`, `iss = sawt-api`, `kid`), avoiding a separate `/api/v1/sync/token` endpoint.
    - Revoking a device's refresh token in `com.sawt.auth` prevents it from obtaining new short-lived PowerSync tokens.
 4. **Android Room + PowerSync Integration:**
    - Room runs on top of SQLite integrated with the PowerSync Kotlin SDK.

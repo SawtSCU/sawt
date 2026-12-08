@@ -1,5 +1,9 @@
 package com.sawt.common.security;
 
+import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jwt.SignedJWT;
 import com.sawt.common.exception.ApiException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -24,6 +28,7 @@ import org.springframework.web.context.WebApplicationContext;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -35,7 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "sawt.jwt.issuer=sawt-api",
     "sawt.jwt.audience=sawt-clients",
     "sawt.jwt.access-token-ttl-seconds=900",
-    "sawt.jwt.secret=test-only-super-secret-key-at-least-32-bytes-long!"
+    "sawt.jwt.allow-ephemeral-key=true"
 })
 @Import(SecurityPipelineTest.TestEndpointController.class)
 class SecurityPipelineTest {
@@ -151,5 +156,37 @@ class SecurityPipelineTest {
                 .header("Authorization", "Bearer " + token))
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    @DisplayName("GET /.well-known/jwks.json should be public, cached, and verify minted RS256 tokens")
+    void jwksEndpointIsPublicAndVerifiesMintedToken() throws Exception {
+        String jwksJson = mockMvc.perform(get("/.well-known/jwks.json"))
+            .andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "max-age=300, public"))
+            .andExpect(jsonPath("$.keys[0].kty").value("RSA"))
+            .andExpect(jsonPath("$.keys[0].use").value("sig"))
+            .andExpect(jsonPath("$.keys[0].alg").value("RS256"))
+            .andExpect(jsonPath("$.keys[0].kid").isNotEmpty())
+            .andExpect(jsonPath("$.keys[0].d").doesNotExist())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+
+        String token = jwtService.issueAccessToken(UUID.randomUUID());
+        SignedJWT parsedJwt = SignedJWT.parse(token);
+        JWKSet jwkSet = JWKSet.parse(jwksJson);
+        RSAKey publicKey = (RSAKey) jwkSet.getKeyByKeyId(parsedJwt.getHeader().getKeyID());
+
+        assertThat(publicKey).isNotNull();
+        assertThat(publicKey.isPrivate()).isFalse();
+        assertThat(parsedJwt.verify(new RSASSAVerifier(publicKey))).isTrue();
+    }
+
+    @Test
+    @DisplayName("POST /.well-known/jwks.json should be denied by fail-closed security config")
+    void jwksPostIsDenied() throws Exception {
+        mockMvc.perform(post("/.well-known/jwks.json"))
+            .andExpect(status().isForbidden());
     }
 }

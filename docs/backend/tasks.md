@@ -29,14 +29,14 @@
 > All backend components in `apps/api` are implemented using **Vertical Slice Architecture** (`com.sawt.<slice>`) and shared infrastructure under `com.sawt.common`. Refer to [AGENTS.md](../../AGENTS.md) and [docs/architecture.md](../architecture.md).
 
 - [x] **Phase 1 – Core Backend V1 (`com.sawt.auth`, `com.sawt.user`, `com.sawt.common`)**
-  - [x] Implement V1 Flyway schema (`users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, `audit_log`, `event_outbox`), `com.sawt.auth`, `com.sawt.user`, and `com.sawt.common` (Argon2id, HS256 JWT, Bucket4j in-memory rate limiting, audit logging, outbox + RabbitMQ + SMTP/Thymeleaf mail, and slice/E2E tests).
-  - [ ] Finish remaining [V1 checklist](v1/checklist.md) gaps: asymmetric JWT signing (`RS256`/`ES256`), CORS configuration in `SecurityConfig`, and _(post-V1)_ `POST /api/v1/auth/google`.
+  - [x] Implement V1 Flyway schema (`users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, `audit_log`, `event_outbox`), `com.sawt.auth`, `com.sawt.user`, and `com.sawt.common` (Argon2id, RS256 JWT + JWKS, Bucket4j in-memory rate limiting, audit logging, outbox + RabbitMQ + SMTP/Thymeleaf mail, and slice/E2E tests).
+  - [ ] Finish remaining [V1 checklist](v1/checklist.md) gaps: CORS configuration in `SecurityConfig`, and _(post-V1)_ `POST /api/v1/auth/google`.
 
 - [ ] **Phase 2 – Local-First Sync API (`com.sawt.sync` & `com.sawt.account` slices)**
   - [ ] Create the Phase 2 PostgreSQL tables (`V9`–`V15`): `phrase_groups`, `favorite_phrases`, `user_settings`, `emergency_config`, `emergency_contacts`, `erasure_requests`, and `event_outbox.user_id` *(with `calibration_hints` postponed)*.
   - [ ] Use PowerSync-compatible single-column `id UUID PRIMARY KEY` (`CHECK (id = user_id)` for singletons), indexed `user_id`, `client_updated_at`, `last_modified_device_id`, and `deleted_at` tombstones (with immediate PII nulling on `emergency_contacts`).
   - [ ] Implement `POST /api/v1/sync/upload` (PowerSync upload connector) with whole-row LWW (`+5m` clamp / `-1y` reject), ownership checks, and per-user caps.
-  - [ ] Configure PowerSync Sync Rules (`WHERE user_id = bucket.user_id AND deleted_at IS NULL`) and expose `/.well-known/jwks.json` for custom JWT auth.
+  - [ ] Configure PowerSync Sync Rules (`WHERE user_id = bucket.user_id AND deleted_at IS NULL`) (`/.well-known/jwks.json` exposed for custom JWT auth).
   - [ ] Implement `GET /api/v1/me/export` and `DELETE /api/v1/users/me` (`ExportContributor` & `ErasureStep` SPIs).
 
 - [ ] **Phase 3 – API & Service Contracts**

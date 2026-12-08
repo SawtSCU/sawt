@@ -42,7 +42,7 @@ sawt:
     issuer: sawt-api
     audience: sawt-clients
     access-token-ttl-seconds: 900
-    secret: test-only-super-secret-key-at-least-32-bytes-long!
+    allow-ephemeral-key: true
   rate-limit:
     enabled: true
     auth-capacity: 25
