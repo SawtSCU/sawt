@@ -553,13 +553,40 @@ paths:
                 message: phrase_groups limit of 50 live records exceeded.
                 requestId: 7f3c-8a1b
 
+  /.well-known/jwks.json:
+    servers:
+      - url: http://localhost:8080
+        description: Local development server root
+      - url: /
+        description: Relative server root
+    get:
+      summary: Public JSON Web Key Set (JWKS)
+      description: >
+        Publishes the active and any retired RSA-2048 public keys (RFC 7517) used by PowerSync
+        and downstream services to verify RS256 access tokens issued by Sawt API.
+      operationId: getJwks
+      tags:
+        - Authentication
+      responses:
+        "200":
+          description: Public RSA JWK Set.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: Public cache directive (`max-age=300, public`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JwkSetResponse"
+
 components:
   securitySchemes:
     BearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Access JWT token returned upon login or token refresh.
+      description: RS256-signed Access JWT returned upon login or token refresh (verified via `/.well-known/jwks.json`).
 
   responses:
     ValidationError:
@@ -1101,3 +1128,41 @@ components:
         status:
           type: string
           enum: [APPLIED, STALE]
+
+    JwkSetResponse:
+      type: object
+      required:
+        - keys
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/RsaJwk"
+
+    RsaJwk:
+      type: object
+      required:
+        - kty
+        - use
+        - alg
+        - kid
+        - n
+        - e
+      properties:
+        kty:
+          type: string
+          example: RSA
+        use:
+          type: string
+          example: sig
+        alg:
+          type: string
+          example: RS256
+        kid:
+          type: string
+        n:
+          type: string
+          description: Base64url-encoded RSA modulus
+        e:
+          type: string
+          description: Base64url-encoded RSA public exponent

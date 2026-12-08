@@ -23,7 +23,7 @@ Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design &
   - [ ] Verify cascade: deleting a `users` row removes every V1 + V2 user-owned row (both live rows and tombstones).
 
 - [ ] **Document the API contract** ([design.md §1](design.md#1-api-endpoints-by-slice))
-  - [ ] Add `POST /api/v1/sync/upload` (PowerSync upload connector) and `GET /.well-known/jwks.json` (for PowerSync JWT verification) to `contracts/openapi.yml`.
+  - [ ] Add `POST /api/v1/sync/upload` (PowerSync upload connector) to `contracts/openapi.yml` (`GET /.well-known/jwks.json` documented).
   - [ ] Add `DELETE /api/v1/users/me` (`202` + `deleteAfter`, password body) and `POST /api/v1/auth/cancel-deletion` (`email` + `password`).
   - [ ] Add error codes (`SYNC_ENTITY_NOT_FOUND`, `SYNC_BATCH_TOO_LARGE`, `SYNC_LIMIT_EXCEEDED`, `ACCOUNT_PENDING_DELETION`) and `403`/`409`/`413`/`422`/`429` examples.
 
@@ -32,7 +32,7 @@ Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design &
   - [ ] Add audit events `ACCOUNT_ERASE_REQUESTED`, `ACCOUNT_ERASE_CANCELLED`, `ACCOUNT_ERASED` and localized (`en`/`ar`) email templates for scheduled deletion and final deletion confirmation.
   - [ ] Add post-auth per-user rate-limit buckets (keyed by JWT `sub`, separate from IP-based `RateLimitFilter`): upload (60/min), delete (3/hr); rate-limit `/api/v1/auth/cancel-deletion` by IP, and whitelist `/api/v1/users/me` and `/api/v1/auth/cancel-deletion` in `SecurityConfig`.
   - [ ] Add `userId` to `NotificationRequested` and populate `event_outbox.user_id` from all V1 notification publishers.
-  - [ ] Expose asymmetric JWKS endpoint (`/.well-known/jwks.json`) for PowerSync custom JWT authentication.
+  - [x] Expose asymmetric JWKS endpoint (`/.well-known/jwks.json`) for PowerSync custom JWT authentication.
 
 - [ ] **Implement the sync vertical slice (`com.sawt.sync`)**
   - [ ] JPA entities and package-private repositories for the five synced tables.
