@@ -1,6 +1,7 @@
 package com.sawt.auth;
 
 import com.sawt.common.security.JwtService;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -15,16 +16,13 @@ import java.util.Map;
  * services to verify RS256 access tokens issued by Sawt API.
  */
 @RestController
+@RequiredArgsConstructor
 public class JwksController {
 
     private static final CacheControl JWKS_CACHE_CONTROL = CacheControl.maxAge(Duration.ofMinutes(5))
             .cachePublic();
 
     private final JwtService jwtService;
-
-    public JwksController(JwtService jwtService) {
-        this.jwtService = jwtService;
-    }
 
     @GetMapping(value = "/.well-known/jwks.json", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, Object>> jwks() {

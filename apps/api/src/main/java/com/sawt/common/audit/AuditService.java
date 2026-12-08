@@ -1,5 +1,7 @@
 package com.sawt.common.audit;
 
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -21,6 +23,7 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class AuditService {
 
     private static final Pattern SENSITIVE_KEY = Pattern.compile(
@@ -42,16 +45,6 @@ public class AuditService {
     private final AuditLogRepository auditLogRepository;
     private final ObjectMapper objectMapper;
     private final RequestContextProvider requestContextProvider;
-
-    AuditService(
-            AuditLogRepository auditLogRepository,
-            ObjectMapper objectMapper,
-            RequestContextProvider requestContextProvider
-    ) {
-        this.auditLogRepository = auditLogRepository;
-        this.objectMapper = objectMapper;
-        this.requestContextProvider = requestContextProvider;
-    }
 
     /**
      * Persists a security audit event in the caller's transaction (fail-closed).

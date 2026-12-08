@@ -4,6 +4,9 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -20,6 +23,7 @@ import java.util.UUID;
  */
 @Entity
 @Table(name = "event_outbox")
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 class OutboxEntry {
 
     /** Event is awaiting relay dispatch to the broker. */
@@ -31,39 +35,43 @@ class OutboxEntry {
     /** Event exceeded the maximum retry attempts and requires manual inspection. */
     static final String STATUS_DEAD = "DEAD";
 
+    @Getter(AccessLevel.PACKAGE)
     @Id
     private UUID id;
 
     @Column(name = "event_type", nullable = false, length = 64)
     private String eventType;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "routing_key", nullable = false, length = 128)
     private String routingKey;
 
+    @Getter(AccessLevel.PACKAGE)
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "payload", columnDefinition = "jsonb")
     private Map<String, Object> payload;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "status", nullable = false, length = 16)
     private String status;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "attempts", nullable = false)
     private int attempts;
 
     @Column(name = "next_attempt_at", nullable = false)
     private Instant nextAttemptAt;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "last_error", columnDefinition = "TEXT")
     private String lastError;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "sent_at")
     private Instant sentAt;
-
-    protected OutboxEntry() {
-    }
 
     private OutboxEntry(UUID id, String eventType, String routingKey, Map<String, Object> payload, Instant now) {
         this.id = id;
@@ -125,45 +133,5 @@ class OutboxEntry {
             return null;
         }
         return error.length() > 2000 ? error.substring(0, 2000) : error;
-    }
-
-    UUID getId() {
-        return id;
-    }
-
-    String getEventType() {
-        return eventType;
-    }
-
-    String getRoutingKey() {
-        return routingKey;
-    }
-
-    Map<String, Object> getPayload() {
-        return payload;
-    }
-
-    String getStatus() {
-        return status;
-    }
-
-    int getAttempts() {
-        return attempts;
-    }
-
-    Instant getNextAttemptAt() {
-        return nextAttemptAt;
-    }
-
-    String getLastError() {
-        return lastError;
-    }
-
-    Instant getCreatedAt() {
-        return createdAt;
-    }
-
-    Instant getSentAt() {
-        return sentAt;
     }
 }

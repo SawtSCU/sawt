@@ -3,8 +3,11 @@ package com.sawt.user;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
+import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
-import org.springframework.data.annotation.CreatedDate;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -16,8 +19,10 @@ import java.util.UUID;
  */
 @Entity
 @Table(name = "devices")
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 class Device {
 
+    @Getter(AccessLevel.PACKAGE)
     @Id
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
@@ -41,10 +46,7 @@ class Device {
     private Instant lastSeenAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
-    @CreatedDate
     private Instant createdAt;
-
-    protected Device() {}
 
     Device(UUID id, UUID userId, UUID deviceId, String platform, String name, String pushToken) {
         Instant now = Instant.now();
@@ -56,6 +58,13 @@ class Device {
         this.pushToken = pushToken;
         this.lastSeenAt = now;
         this.createdAt = now;
+    }
+
+    @PrePersist
+    void onCreate() {
+        if (createdAt == null) {
+            createdAt = Instant.now();
+        }
     }
 
     /**
@@ -71,8 +80,4 @@ class Device {
         this.pushToken = pushToken;
         this.lastSeenAt = Instant.now();
     }
-
-    UUID getId() { return id; }
-    UUID getUserId() { return userId; }
-    UUID getDeviceId() { return deviceId; }
 }

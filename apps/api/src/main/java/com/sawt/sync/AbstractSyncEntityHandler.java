@@ -4,7 +4,6 @@ import com.sawt.common.exception.ApiException;
 import com.sawt.sync.dto.SyncOperation;
 import com.sawt.sync.dto.SyncOperationType;
 import com.sawt.sync.dto.SyncResultStatus;
-import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.http.HttpStatus;
 import tools.jackson.databind.JsonNode;
 
@@ -18,10 +17,10 @@ import java.util.UUID;
  */
 abstract class AbstractSyncEntityHandler<E extends SyncedEntity> implements SyncEntityHandler {
 
-    private final JpaRepository<E, UUID> repository;
+    private final SyncedEntityRepository<E> repository;
     private final LwwResolver lwwResolver;
 
-    protected AbstractSyncEntityHandler(JpaRepository<E, UUID> repository, LwwResolver lwwResolver) {
+    protected AbstractSyncEntityHandler(SyncedEntityRepository<E> repository, LwwResolver lwwResolver) {
         this.repository = repository;
         this.lwwResolver = lwwResolver;
     }
@@ -39,13 +38,18 @@ abstract class AbstractSyncEntityHandler<E extends SyncedEntity> implements Sync
         Optional<E> existingOpt = repository.findById(op.id());
         if (existingOpt.isEmpty()) {
             if (op.op() == SyncOperationType.DELETE) {
-                E tombstone = newTombstone(op.id(), userId, clampedTs, deviceId, serverNow);
+                E tombstone = newEmpty();
+                tombstone.initNew(op.id(), userId, clampedTs, deviceId, serverNow);
+                applyTombstoneDefaults(tombstone);
+                tombstone.markTombstone(clampedTs, deviceId, serverNow);
                 repository.save(tombstone);
                 return SyncResultStatus.APPLIED;
             }
             JsonNode data = requireData(op);
             enforceLiveCap(userId);
-            E created = newLive(op.id(), userId, data, clampedTs, deviceId, serverNow);
+            E created = newEmpty();
+            created.initNew(op.id(), userId, clampedTs, deviceId, serverNow);
+            applyData(created, data);
             repository.save(created);
             return SyncResultStatus.APPLIED;
         }
@@ -76,7 +80,8 @@ abstract class AbstractSyncEntityHandler<E extends SyncedEntity> implements Sync
             // Resurrection of a tombstoned row counts toward the user's live record cap
             enforceLiveCap(userId);
         }
-        updateLive(existing, data, clampedTs, deviceId, serverNow);
+        applyData(existing, data);
+        existing.touchLive(clampedTs, deviceId, serverNow);
         repository.save(existing);
         return SyncResultStatus.APPLIED;
     }
@@ -89,19 +94,16 @@ abstract class AbstractSyncEntityHandler<E extends SyncedEntity> implements Sync
         return Integer.MAX_VALUE;
     }
 
-    protected long countLive(UUID userId) {
-        return 0;
+    protected abstract E newEmpty();
+
+    protected abstract void applyData(E entity, JsonNode data);
+
+    protected void applyTombstoneDefaults(E entity) {
     }
-
-    protected abstract E newLive(UUID id, UUID userId, JsonNode data, Instant clampedTs, UUID deviceId, Instant serverNow);
-
-    protected abstract void updateLive(E existing, JsonNode data, Instant clampedTs, UUID deviceId, Instant serverNow);
-
-    protected abstract E newTombstone(UUID id, UUID userId, Instant clampedTs, UUID deviceId, Instant serverNow);
 
     private void enforceLiveCap(UUID userId) {
         int cap = liveCap();
-        if (cap < Integer.MAX_VALUE && countLive(userId) >= cap) {
+        if (cap < Integer.MAX_VALUE && repository.countByUserIdAndDeletedAtIsNull(userId) >= cap) {
             throw new ApiException(
                     HttpStatus.UNPROCESSABLE_CONTENT,
                     "SYNC_LIMIT_EXCEEDED",

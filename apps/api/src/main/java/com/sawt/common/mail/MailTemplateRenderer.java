@@ -41,22 +41,24 @@ class MailTemplateRenderer {
      */
     MailMessage render(NotificationRequested event) {
         String lang = resolveLanguage(event.locale());
-        String baseName = "mail/" + event.type().name().toLowerCase(Locale.ROOT);
+        String typeKey = event.type().name().toLowerCase(Locale.ROOT);
+        String baseName = "mail/" + typeKey;
         // Fallback to default English template if the requested language template is absent
         String effectiveLang = templateExists(baseName + "_" + lang + ".html") ? lang : FALLBACK_LOCALE;
+        Locale effectiveLocale = Locale.forLanguageTag(effectiveLang);
 
-        Context context = new Context(Locale.forLanguageTag(effectiveLang));
+        Context context = new Context(effectiveLocale);
         event.params().forEach(context::setVariable);
 
         String htmlBody = templateEngine.process(baseName + "_" + effectiveLang + ".html", context);
         String textBody = templateEngine.process(baseName + "_" + effectiveLang + ".txt", context);
 
-        String subjectKey = "mail." + event.type().name().toLowerCase(Locale.ROOT) + ".subject";
+        String subjectKey = "mail." + typeKey + ".subject";
         String subject = messageSource.getMessage(
                 subjectKey,
                 null,
                 "Sawt Notification",
-                Locale.forLanguageTag(effectiveLang)
+                effectiveLocale
         );
 
         return new MailMessage(event.to(), subject, htmlBody, textBody);

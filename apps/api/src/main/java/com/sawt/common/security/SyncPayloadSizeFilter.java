@@ -1,6 +1,5 @@
 package com.sawt.common.security;
 
-import com.sawt.common.exception.ErrorResponse;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletException;
@@ -8,12 +7,11 @@ import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
-import tools.jackson.databind.ObjectMapper;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -31,16 +29,13 @@ import java.nio.charset.StandardCharsets;
  * if exceeded.
  */
 @Component
+@RequiredArgsConstructor
 public class SyncPayloadSizeFilter extends OncePerRequestFilter {
 
     public static final int MAX_BYTES = 262_144; // 256 KB
     private static final String SYNC_UPLOAD_PATH = "/api/v1/sync/upload";
 
-    private final ObjectMapper objectMapper;
-
-    public SyncPayloadSizeFilter(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
-    }
+    private final ErrorResponseWriter errorResponseWriter;
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
@@ -79,14 +74,12 @@ public class SyncPayloadSizeFilter extends OncePerRequestFilter {
     }
 
     private void writePayloadTooLarge(HttpServletResponse response) throws IOException {
-        response.setStatus(HttpStatus.CONTENT_TOO_LARGE.value());
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        ErrorResponse error = new ErrorResponse(
+        errorResponseWriter.write(
+                response,
+                HttpStatus.CONTENT_TOO_LARGE,
                 "SYNC_BATCH_TOO_LARGE",
-                "Sync upload batch exceeds the 256 KB maximum payload size.",
-                RequestIdFilter.getCurrentRequestId()
+                "Sync upload batch exceeds the 256 KB maximum payload size."
         );
-        response.getWriter().write(objectMapper.writeValueAsString(error));
     }
 
     private static final class CachedBodyRequestWrapper extends HttpServletRequestWrapper {

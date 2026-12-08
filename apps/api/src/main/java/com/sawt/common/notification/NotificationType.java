@@ -1,5 +1,7 @@
 package com.sawt.common.notification;
 
+import java.util.Locale;
+
 /**
  * Supported notification types and email templates routed through the outbox and messaging pipeline.
  * <p>
@@ -12,5 +14,9 @@ public enum NotificationType {
     EMAIL_VERIFICATION,
 
     /** Password reset message carrying OTP code or reset link for password recovery flows. */
-    PASSWORD_RESET
+    PASSWORD_RESET;
+
+    public String routingKey() {
+        return "email." + name().toLowerCase(Locale.ROOT);
+    }
 }

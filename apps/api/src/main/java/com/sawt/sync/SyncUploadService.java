@@ -28,7 +28,7 @@ import java.util.stream.Collectors;
 @Service
 public class SyncUploadService {
 
-    static final int MAX_OPERATIONS_PER_BATCH = 100;
+    private static final int MAX_OPERATIONS_PER_BATCH = 100;
 
     private final UserService userService;
     private final LwwResolver lwwResolver;
@@ -89,11 +89,7 @@ public class SyncUploadService {
             PendingOp candidate = new PendingOp(handler, op, clampedTs);
 
             deduplicated.merge(key, candidate, (existing, incoming) ->
-                    lwwResolver.compareTuple(
-                            incoming.clampedTs(), request.deviceId(),
-                            existing.clampedTs(), request.deviceId()) >= 0
-                            ? incoming
-                            : existing
+                    !incoming.clampedTs().isBefore(existing.clampedTs()) ? incoming : existing
             );
         }
 

@@ -2,15 +2,16 @@ package com.sawt.common.audit;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EntityListeners;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
-import org.springframework.data.annotation.CreatedDate;
-import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.time.Instant;
 import java.util.Map;
@@ -23,7 +24,8 @@ import java.util.UUID;
  */
 @Entity
 @Table(name = "audit_log")
-@EntityListeners(AuditingEntityListener.class)
+@Getter(AccessLevel.PACKAGE)
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 class AuditLog {
 
     @Id
@@ -46,12 +48,8 @@ class AuditLog {
     @Column(name = "metadata", columnDefinition = "jsonb")
     private Map<String, Object> metadata;
 
-    @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
-
-    protected AuditLog() {
-    }
 
     AuditLog(UUID userId, String eventType, String ipAddress, String userAgent, Map<String, Object> metadata) {
         this.userId = userId;
@@ -61,31 +59,10 @@ class AuditLog {
         this.metadata = metadata;
     }
 
-    Long getId() {
-        return id;
-    }
-
-    UUID getUserId() {
-        return userId;
-    }
-
-    String getEventType() {
-        return eventType;
-    }
-
-    String getIpAddress() {
-        return ipAddress;
-    }
-
-    String getUserAgent() {
-        return userAgent;
-    }
-
-    Map<String, Object> getMetadata() {
-        return metadata;
-    }
-
-    Instant getCreatedAt() {
-        return createdAt;
+    @PrePersist
+    void onCreate() {
+        if (createdAt == null) {
+            createdAt = Instant.now();
+        }
     }
 }

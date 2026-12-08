@@ -1,5 +1,7 @@
 package com.sawt.common.notification;
 
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
@@ -18,17 +20,13 @@ import java.util.Map;
  */
 @Component
 @EnableConfigurationProperties(NotificationProperties.class)
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class OutboxEventListener {
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
     private final OutboxRepository outboxRepository;
     private final ObjectMapper objectMapper;
-
-    OutboxEventListener(OutboxRepository outboxRepository, ObjectMapper objectMapper) {
-        this.outboxRepository = outboxRepository;
-        this.objectMapper = objectMapper;
-    }
 
     /**
      * Intercepts notification events and records them in the outbox table within the caller's transaction.
@@ -42,11 +40,10 @@ class OutboxEventListener {
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
     void onNotificationRequested(NotificationRequested event) {
         Map<String, Object> payload = objectMapper.convertValue(event, MAP_TYPE);
-        String routingKey = "email." + event.type().name().toLowerCase();
         outboxRepository.save(OutboxEntry.pending(
                 event.eventId(),
                 "NotificationRequested",
-                routingKey,
+                event.type().routingKey(),
                 payload
         ));
     }

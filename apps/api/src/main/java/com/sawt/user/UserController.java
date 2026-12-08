@@ -1,11 +1,13 @@
 package com.sawt.user;
 
+import com.sawt.common.security.JwtUtils;
 import com.sawt.user.dto.SetupStatusResponse;
 import com.sawt.user.dto.UpdateOnboardingProfileRequest;
 import com.sawt.user.dto.UpdateProfileRequest;
 import com.sawt.user.dto.UpdateSetupStatusRequest;
 import com.sawt.user.dto.UserProfileResponse;
 import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,8 +15,6 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.UUID;
 
 /**
  * REST controller exposing user profile management and onboarding progression endpoints under {@code /api/v1}.
@@ -24,21 +24,17 @@ import java.util.UUID;
  */
 @RestController
 @RequestMapping("/api/v1")
+@RequiredArgsConstructor
 public class UserController {
 
     private final UserService userService;
-
-    public UserController(UserService userService) {
-        this.userService = userService;
-    }
 
     /**
      * Retrieves the profile, preferences, and active setup status of the currently authenticated user.
      */
     @GetMapping("/me")
     public UserProfileResponse getMe(@AuthenticationPrincipal Jwt jwt) {
-        UUID userId = UUID.fromString(jwt.getSubject());
-        return userService.getProfile(userId);
+        return userService.getProfile(JwtUtils.userId(jwt));
     }
 
     /**
@@ -49,8 +45,7 @@ public class UserController {
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody UpdateProfileRequest request
     ) {
-        UUID userId = UUID.fromString(jwt.getSubject());
-        return userService.updateProfile(userId, request);
+        return userService.updateProfile(JwtUtils.userId(jwt), request);
     }
 
     /**
@@ -61,8 +56,7 @@ public class UserController {
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody UpdateOnboardingProfileRequest request
     ) {
-        UUID userId = UUID.fromString(jwt.getSubject());
-        return userService.updateOnboardingProfile(userId, request);
+        return userService.updateOnboardingProfile(JwtUtils.userId(jwt), request);
     }
 
     /**
@@ -73,7 +67,6 @@ public class UserController {
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody UpdateSetupStatusRequest request
     ) {
-        UUID userId = UUID.fromString(jwt.getSubject());
-        return userService.updateSetupStatus(userId, request);
+        return userService.updateSetupStatus(JwtUtils.userId(jwt), request);
     }
 }

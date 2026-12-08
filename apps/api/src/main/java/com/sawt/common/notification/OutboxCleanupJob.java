@@ -1,5 +1,7 @@
 package com.sawt.common.notification;
 
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -19,6 +21,7 @@ import java.time.Instant;
  */
 @Slf4j
 @Component
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class OutboxCleanupJob {
 
     /** Retention period for successfully processed outbox records. */
@@ -28,10 +31,6 @@ class OutboxCleanupJob {
     private static final Duration DEAD_RETENTION = Duration.ofHours(24);
 
     private final OutboxRepository outboxRepository;
-
-    OutboxCleanupJob(OutboxRepository outboxRepository) {
-        this.outboxRepository = outboxRepository;
-    }
 
     /**
      * Executes the hourly cleanup process within a single database transaction.

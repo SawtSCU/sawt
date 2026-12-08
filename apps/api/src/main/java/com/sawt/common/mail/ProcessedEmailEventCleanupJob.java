@@ -1,5 +1,7 @@
 package com.sawt.common.mail;
 
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -16,16 +18,13 @@ import java.time.Instant;
  */
 @Slf4j
 @Component
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class ProcessedEmailEventCleanupJob {
 
     /** Retention window for processed email event markers. */
     private static final Duration RETENTION = Duration.ofDays(7);
 
     private final ProcessedEmailEventRepository repository;
-
-    ProcessedEmailEventCleanupJob(ProcessedEmailEventRepository repository) {
-        this.repository = repository;
-    }
 
     /**
      * Executes hourly cleanup of expired deduplication markers within a single transaction.

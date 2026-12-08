@@ -3,12 +3,12 @@ package com.sawt.sync;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
-
-import java.time.Instant;
-import java.util.UUID;
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
 
 @Entity
 @Table(name = "emergency_config")
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 class EmergencyConfig extends SyncedEntity {
 
     @Column(name = "message_text", nullable = false, length = 500)
@@ -26,48 +26,17 @@ class EmergencyConfig extends SyncedEntity {
     @Column(name = "gesture_enabled", nullable = false)
     private boolean gestureEnabled;
 
-    protected EmergencyConfig() {}
-
-    EmergencyConfig(
-            UUID userId,
+    void applyFields(
             String messageText,
             boolean smsEnabled,
             boolean gpsEnabled,
             short countdownSeconds,
-            boolean gestureEnabled,
-            Instant clientUpdatedAt,
-            UUID deviceId,
-            Instant serverNow
+            boolean gestureEnabled
     ) {
-        initNew(userId, userId, clientUpdatedAt, deviceId, serverNow);
         this.messageText = messageText;
         this.smsEnabled = smsEnabled;
         this.gpsEnabled = gpsEnabled;
         this.countdownSeconds = countdownSeconds;
         this.gestureEnabled = gestureEnabled;
     }
-
-    void updateLive(
-            String messageText,
-            boolean smsEnabled,
-            boolean gpsEnabled,
-            short countdownSeconds,
-            boolean gestureEnabled,
-            Instant clientUpdatedAt,
-            UUID deviceId,
-            Instant serverNow
-    ) {
-        touchLive(clientUpdatedAt, deviceId, serverNow);
-        this.messageText = messageText;
-        this.smsEnabled = smsEnabled;
-        this.gpsEnabled = gpsEnabled;
-        this.countdownSeconds = countdownSeconds;
-        this.gestureEnabled = gestureEnabled;
-    }
-
-    String getMessageText() { return messageText; }
-    boolean isSmsEnabled() { return smsEnabled; }
-    boolean isGpsEnabled() { return gpsEnabled; }
-    short getCountdownSeconds() { return countdownSeconds; }
-    boolean isGestureEnabled() { return gestureEnabled; }
 }

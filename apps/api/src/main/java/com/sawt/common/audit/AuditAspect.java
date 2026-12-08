@@ -1,5 +1,7 @@
 package com.sawt.common.audit;
 
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
@@ -31,16 +33,13 @@ import java.util.UUID;
 @Aspect
 @Component
 @Order(Ordered.LOWEST_PRECEDENCE)
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class AuditAspect {
 
     private final AuditService auditService;
     private final ExpressionParser parser = new SpelExpressionParser();
     private final StandardReflectionParameterNameDiscoverer paramDiscoverer =
             new StandardReflectionParameterNameDiscoverer();
-
-    AuditAspect(AuditService auditService) {
-        this.auditService = auditService;
-    }
 
     @Around("@annotation(audited)")
     Object aroundAudited(ProceedingJoinPoint joinPoint, Audited audited) throws Throwable {
@@ -69,7 +68,7 @@ class AuditAspect {
         EvaluationContext evalCtx = buildEvaluationContext(joinPoint, result, null);
         UUID userId = resolveUserId(audited, scope, evalCtx);
         Map<String, Object> metadata = resolveSuccessMetadata(audited, scope, evalCtx);
-        persist(audited.value(), userId, metadata, audited.independent());
+        auditService.log(audited.value(), userId, metadata);
     }
 
     private void handleFailure(

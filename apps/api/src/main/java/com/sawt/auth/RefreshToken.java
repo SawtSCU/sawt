@@ -4,6 +4,9 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -15,24 +18,30 @@ import java.util.UUID;
  */
 @Entity
 @Table(name = "refresh_tokens")
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 class RefreshToken {
 
+    @Getter(AccessLevel.PACKAGE)
     @Id
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "user_id", nullable = false, updatable = false)
     private UUID userId;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "device_id", nullable = false, updatable = false)
     private UUID deviceId;
 
     @Column(name = "token_hash", nullable = false, unique = true, length = 64)
     private String tokenHash;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "family_id", nullable = false, updatable = false)
     private UUID familyId;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "replaced_by_id")
     private UUID replacedById;
 
@@ -44,8 +53,6 @@ class RefreshToken {
 
     @Column(name = "revoked_at")
     private Instant revokedAt;
-
-    protected RefreshToken() {}
 
     RefreshToken(
             UUID id,
@@ -83,13 +90,4 @@ class RefreshToken {
     boolean isExpired(Instant now) {
         return !expiresAt.isAfter(now);
     }
-
-    UUID getId() { return id; }
-    UUID getUserId() { return userId; }
-    UUID getDeviceId() { return deviceId; }
-    String getTokenHash() { return tokenHash; }
-    UUID getFamilyId() { return familyId; }
-    UUID getReplacedById() { return replacedById; }
-    Instant getExpiresAt() { return expiresAt; }
-    Instant getRevokedAt() { return revokedAt; }
 }

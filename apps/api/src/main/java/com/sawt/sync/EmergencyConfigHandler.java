@@ -5,9 +5,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
-import java.time.Instant;
-import java.util.UUID;
-
 @Component
 class EmergencyConfigHandler extends AbstractSyncEntityHandler<EmergencyConfig> {
 
@@ -26,33 +23,23 @@ class EmergencyConfigHandler extends AbstractSyncEntityHandler<EmergencyConfig> 
     }
 
     @Override
-    protected EmergencyConfig newLive(UUID id, UUID userId, JsonNode data, Instant clampedTs, UUID deviceId, Instant serverNow) {
+    protected EmergencyConfig newEmpty() {
+        return new EmergencyConfig();
+    }
+
+    @Override
+    protected void applyData(EmergencyConfig entity, JsonNode data) {
         String messageText = optionalText(data, "messageText", "", 500);
         boolean smsEnabled = optionalBoolean(data, "smsEnabled", true);
         boolean gpsEnabled = optionalBoolean(data, "gpsEnabled", true);
         short countdownSeconds = parseCountdown(data);
         boolean gestureEnabled = optionalBoolean(data, "gestureEnabled", true);
-        return new EmergencyConfig(
-                userId, messageText, smsEnabled, gpsEnabled, countdownSeconds, gestureEnabled, clampedTs, deviceId, serverNow);
+        entity.applyFields(messageText, smsEnabled, gpsEnabled, countdownSeconds, gestureEnabled);
     }
 
     @Override
-    protected void updateLive(EmergencyConfig existing, JsonNode data, Instant clampedTs, UUID deviceId, Instant serverNow) {
-        String messageText = optionalText(data, "messageText", "", 500);
-        boolean smsEnabled = optionalBoolean(data, "smsEnabled", true);
-        boolean gpsEnabled = optionalBoolean(data, "gpsEnabled", true);
-        short countdownSeconds = parseCountdown(data);
-        boolean gestureEnabled = optionalBoolean(data, "gestureEnabled", true);
-        existing.updateLive(
-                messageText, smsEnabled, gpsEnabled, countdownSeconds, gestureEnabled, clampedTs, deviceId, serverNow);
-    }
-
-    @Override
-    protected EmergencyConfig newTombstone(UUID id, UUID userId, Instant clampedTs, UUID deviceId, Instant serverNow) {
-        EmergencyConfig config = new EmergencyConfig(
-                userId, "", true, true, (short) 10, true, clampedTs, deviceId, serverNow);
-        config.markTombstone(clampedTs, deviceId, serverNow);
-        return config;
+    protected void applyTombstoneDefaults(EmergencyConfig entity) {
+        entity.applyFields("", true, true, (short) 10, true);
     }
 
     private static short parseCountdown(JsonNode data) {

@@ -17,8 +17,8 @@ import java.util.UUID;
 @Component
 class LwwResolver {
 
-    static final long MAX_FUTURE_MINUTES = 5;
-    static final long MAX_PAST_DAYS = 365;
+    private static final long MAX_FUTURE_MINUTES = 5;
+    private static final long MAX_PAST_DAYS = 365;
 
     enum Decision {
         INCOMING_WINS,

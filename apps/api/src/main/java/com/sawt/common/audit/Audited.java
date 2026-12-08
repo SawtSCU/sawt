@@ -38,9 +38,6 @@ public @interface Audited {
      */
     boolean conditional() default false;
 
-    /** When {@code true}, success events run in {@code REQUIRES_NEW} instead of the caller's transaction. */
-    boolean independent() default false;
-
     /** When {@code true} (default), {@link #onFailure()} events run in {@code REQUIRES_NEW}. */
     boolean independentOnFailure() default true;
 }

@@ -29,6 +29,7 @@ import com.sawt.user.dto.GoogleUserProvisionCommand;
 import com.sawt.user.dto.GoogleUserProvisionResult;
 import com.sawt.user.dto.UserCredentialsView;
 import com.sawt.user.dto.UserSummaryDto;
+import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -47,6 +48,7 @@ import java.util.UUID;
  * and password recovery with anti-enumeration responses.
  */
 @Service
+@RequiredArgsConstructor
 public class AuthService {
 
     private static final String SIGNUP_MESSAGE =
@@ -63,26 +65,6 @@ public class AuthService {
     private final JwtProperties jwtProperties;
     private final GoogleIdTokenVerifier googleIdTokenVerifier;
 
-    public AuthService(
-            UserService userService,
-            TokenService tokenService,
-            OneTimeTokenService oneTimeTokenService,
-            ApplicationEventPublisher eventPublisher,
-            PasswordEncoder passwordEncoder,
-            JwtService jwtService,
-            JwtProperties jwtProperties,
-            GoogleIdTokenVerifier googleIdTokenVerifier
-    ) {
-        this.userService = userService;
-        this.tokenService = tokenService;
-        this.oneTimeTokenService = oneTimeTokenService;
-        this.eventPublisher = eventPublisher;
-        this.passwordEncoder = passwordEncoder;
-        this.jwtService = jwtService;
-        this.jwtProperties = jwtProperties;
-        this.googleIdTokenVerifier = googleIdTokenVerifier;
-    }
-
     /**
      * Registers a new account if the email is unused and sends a 10-minute verification token.
      * Always returns an identical generic response to prevent account enumeration.
@@ -90,18 +72,7 @@ public class AuthService {
     @Transactional
     @Audited(value = AuditEventType.SIGNUP, conditional = true)
     public SignupResponse signup(SignupRequest request) {
-        if (!request.password().equals(request.passwordConfirm())) {
-            throw new ApiException(
-                    HttpStatus.BAD_REQUEST,
-                    "VALIDATION_FAILED",
-                    "One or more fields are invalid.",
-                    List.of(new ValidationErrorDetail(
-                            "passwordConfirm",
-                            "PASSWORDS_DO_NOT_MATCH",
-                            "Passwords do not match."
-                    ))
-            );
-        }
+        validatePasswordsMatch(request.password(), request.passwordConfirm());
 
         String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
         String passwordHash = passwordEncoder.encode(request.password());
@@ -114,13 +85,12 @@ public class AuthService {
         );
 
         createdUserId.ifPresent(userId -> {
-            String rawToken = oneTimeTokenService.issueToken(userId, OneTimeToken.TYPE_EMAIL_VERIFICATION);
-            eventPublisher.publishEvent(NotificationRequested.of(
-                    NotificationType.EMAIL_VERIFICATION,
+            issueAndSendOneTimeToken(
+                    userId,
                     normalizedEmail,
-                    "ar",
-                    Map.of("token", rawToken)
-            ));
+                    OneTimeToken.TYPE_EMAIL_VERIFICATION,
+                    NotificationType.EMAIL_VERIFICATION
+            );
             AuditContext.userId(userId);
             AuditContext.markRecorded();
         });
@@ -149,16 +119,14 @@ public class AuthService {
      */
     @Transactional
     public MessageResponse resendVerification(ResendVerificationRequest request) {
-        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
-        userService.findCredentialsByEmail(normalizedEmail).ifPresent(creds -> {
+        userService.findCredentialsByEmail(request.email()).ifPresent(creds -> {
             if (!creds.emailVerified()) {
-                String rawToken = oneTimeTokenService.issueToken(creds.userId(), OneTimeToken.TYPE_EMAIL_VERIFICATION);
-                eventPublisher.publishEvent(NotificationRequested.of(
-                        NotificationType.EMAIL_VERIFICATION,
-                        normalizedEmail,
-                        "ar",
-                        Map.of("token", rawToken)
-                ));
+                issueAndSendOneTimeToken(
+                        creds.userId(),
+                        creds.email(),
+                        OneTimeToken.TYPE_EMAIL_VERIFICATION,
+                        NotificationType.EMAIL_VERIFICATION
+                );
             }
         });
         return new MessageResponse(SIGNUP_MESSAGE);
@@ -287,19 +255,17 @@ public class AuthService {
     @Transactional
     @Audited(value = AuditEventType.PASSWORD_RESET_REQUESTED, conditional = true)
     public MessageResponse forgotPassword(ForgotPasswordRequest request) {
-        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
-        userService.findCredentialsByEmail(normalizedEmail).ifPresent(creds -> {
+        userService.findCredentialsByEmail(request.email()).ifPresent(creds -> {
             // Google-only accounts have no local password; avoid issuing a password-reset token
             if (creds.passwordHash() == null) {
                 return;
             }
-            String rawToken = oneTimeTokenService.issueToken(creds.userId(), OneTimeToken.TYPE_PASSWORD_RESET);
-            eventPublisher.publishEvent(NotificationRequested.of(
-                    NotificationType.PASSWORD_RESET,
-                    normalizedEmail,
-                    "ar",
-                    Map.of("token", rawToken)
-            ));
+            issueAndSendOneTimeToken(
+                    creds.userId(),
+                    creds.email(),
+                    OneTimeToken.TYPE_PASSWORD_RESET,
+                    NotificationType.PASSWORD_RESET
+            );
             AuditContext.userId(creds.userId());
             AuditContext.markRecorded();
         });
@@ -313,18 +279,7 @@ public class AuthService {
     @Transactional
     @Audited(AuditEventType.PASSWORD_RESET_COMPLETED)
     public MessageResponse resetPassword(ResetPasswordRequest request) {
-        if (!request.password().equals(request.passwordConfirm())) {
-            throw new ApiException(
-                    HttpStatus.BAD_REQUEST,
-                    "VALIDATION_FAILED",
-                    "One or more fields are invalid.",
-                    List.of(new ValidationErrorDetail(
-                            "passwordConfirm",
-                            "PASSWORDS_DO_NOT_MATCH",
-                            "Passwords do not match."
-                    ))
-            );
-        }
+        validatePasswordsMatch(request.password(), request.passwordConfirm());
 
         UUID userId = oneTimeTokenService.consumeToken(request.token(), OneTimeToken.TYPE_PASSWORD_RESET);
         String newPasswordHash = passwordEncoder.encode(request.password());
@@ -360,9 +315,38 @@ public class AuthService {
                         issuedRefresh.rawToken(),
                         issuedRefresh.expiresInSeconds(),
                         userSummary
-                ),
-                null
+                )
         );
+    }
+
+    private void issueAndSendOneTimeToken(
+            UUID userId,
+            String email,
+            String tokenType,
+            NotificationType notificationType
+    ) {
+        String rawToken = oneTimeTokenService.issueToken(userId, tokenType);
+        eventPublisher.publishEvent(NotificationRequested.of(
+                notificationType,
+                email,
+                "ar",
+                Map.of("token", rawToken)
+        ));
+    }
+
+    private static void validatePasswordsMatch(String password, String passwordConfirm) {
+        if (!password.equals(passwordConfirm)) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "VALIDATION_FAILED",
+                    "One or more fields are invalid.",
+                    List.of(new ValidationErrorDetail(
+                            "passwordConfirm",
+                            "PASSWORDS_DO_NOT_MATCH",
+                            "Passwords do not match."
+                    ))
+            );
+        }
     }
 
     private static String[] resolveNameParts(GoogleUserClaims claims) {

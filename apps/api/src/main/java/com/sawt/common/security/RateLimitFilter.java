@@ -2,7 +2,6 @@ package com.sawt.common.security;
 
 import com.sawt.common.audit.AuditEventType;
 import com.sawt.common.audit.AuditService;
-import com.sawt.common.exception.ErrorResponse;
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
 import io.github.bucket4j.ConsumptionProbe;
@@ -10,12 +9,11 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
-import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -33,6 +31,7 @@ import java.util.concurrent.TimeUnit;
  */
 @Component
 @EnableConfigurationProperties(RateLimitProperties.class)
+@RequiredArgsConstructor
 public class RateLimitFilter extends OncePerRequestFilter {
 
     /** Endpoints subject to strict rate-limiting policies. */
@@ -47,18 +46,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private final RateLimitProperties properties;
     private final AuditService auditService;
-    private final ObjectMapper objectMapper;
+    private final ClientIpResolver clientIpResolver;
+    private final ErrorResponseWriter errorResponseWriter;
     private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
-
-    public RateLimitFilter(
-            RateLimitProperties properties,
-            AuditService auditService,
-            ObjectMapper objectMapper
-    ) {
-        this.properties = properties;
-        this.auditService = auditService;
-        this.objectMapper = objectMapper;
-    }
 
     /**
      * Determines whether the current request is exempt from rate limiting.
@@ -81,7 +71,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain filterChain
     ) throws ServletException, IOException {
-        String clientIp = extractClientIp(request);
+        String clientIp = clientIpResolver.resolve(request);
         String key = clientIp + ":" + request.getRequestURI();
         Bucket bucket = buckets.computeIfAbsent(key, k -> createBucket());
 
@@ -97,16 +87,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
         // Log security audit event in a standalone transaction so it commits even though the request is rejected
         auditService.logIndependent(AuditEventType.RATE_LIMIT_EXCEEDED, null, Map.of("path", request.getRequestURI()));
 
-        response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
         response.setHeader("Retry-After", String.valueOf(waitForRefillSeconds));
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-
-        ErrorResponse error = new ErrorResponse(
+        errorResponseWriter.write(
+                response,
+                HttpStatus.TOO_MANY_REQUESTS,
                 "RATE_LIMITED",
-                "Too many requests. Please try again later.",
-                RequestIdFilter.getCurrentRequestId()
+                "Too many requests. Please try again later."
         );
-        response.getWriter().write(objectMapper.writeValueAsString(error));
     }
 
     /**
@@ -125,17 +112,5 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 .refillGreedy(properties.authCapacity(), Duration.ofSeconds(properties.authRefillSeconds()))
                 .build();
         return Bucket.builder().addLimit(limit).build();
-    }
-
-    /**
-     * Extracts the originating client IP address, respecting reverse proxy {@code X-Forwarded-For} headers.
-     */
-    private static String extractClientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            // First IP in comma-separated list represents the original client
-            return forwarded.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
     }
 }

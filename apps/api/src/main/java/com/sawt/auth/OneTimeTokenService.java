@@ -69,7 +69,6 @@ public class OneTimeTokenService {
         }
 
         token.markUsed(now);
-        oneTimeTokenRepository.save(token);
 
         return token.getUserId();
     }

@@ -3,12 +3,14 @@ package com.sawt.sync;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
 
-import java.time.Instant;
 import java.util.UUID;
 
 @Entity
 @Table(name = "favorite_phrases")
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 class FavoritePhrase extends SyncedEntity {
 
     @Column(name = "group_id")
@@ -23,36 +25,10 @@ class FavoritePhrase extends SyncedEntity {
     @Column(name = "sort_order", nullable = false)
     private int sortOrder;
 
-    protected FavoritePhrase() {}
-
-    FavoritePhrase(
-            UUID id,
-            UUID userId,
-            UUID groupId,
-            String text,
-            boolean quickCall,
-            int sortOrder,
-            Instant clientUpdatedAt,
-            UUID deviceId,
-            Instant serverNow
-    ) {
-        initNew(id, userId, clientUpdatedAt, deviceId, serverNow);
+    void applyFields(UUID groupId, String text, boolean quickCall, int sortOrder) {
         this.groupId = groupId;
         this.text = text;
         this.quickCall = quickCall;
         this.sortOrder = sortOrder;
     }
-
-    void updateLive(UUID groupId, String text, boolean quickCall, int sortOrder, Instant clientUpdatedAt, UUID deviceId, Instant serverNow) {
-        touchLive(clientUpdatedAt, deviceId, serverNow);
-        this.groupId = groupId;
-        this.text = text;
-        this.quickCall = quickCall;
-        this.sortOrder = sortOrder;
-    }
-
-    UUID getGroupId() { return groupId; }
-    String getText() { return text; }
-    boolean isQuickCall() { return quickCall; }
-    int getSortOrder() { return sortOrder; }
 }

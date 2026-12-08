@@ -8,10 +8,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 
 @Component
 class UserSettingsHandler extends AbstractSyncEntityHandler<UserSettings> {
@@ -38,29 +36,22 @@ class UserSettingsHandler extends AbstractSyncEntityHandler<UserSettings> {
     }
 
     @Override
-    protected UserSettings newLive(UUID id, UUID userId, JsonNode data, Instant clampedTs, UUID deviceId, Instant serverNow) {
+    protected UserSettings newEmpty() {
+        return new UserSettings();
+    }
+
+    @Override
+    protected void applyData(UserSettings entity, JsonNode data) {
         boolean historyRecording = optionalBoolean(data, "historyRecordingEnabled", false);
         String storageMode = parseStorageMode(data);
         boolean hapticsEnabled = optionalBoolean(data, "hapticsEnabled", true);
         Map<String, Object> preferences = parsePreferences(data);
-        return new UserSettings(userId, historyRecording, storageMode, hapticsEnabled, preferences, clampedTs, deviceId, serverNow);
+        entity.applyFields(historyRecording, storageMode, hapticsEnabled, preferences);
     }
 
     @Override
-    protected void updateLive(UserSettings existing, JsonNode data, Instant clampedTs, UUID deviceId, Instant serverNow) {
-        boolean historyRecording = optionalBoolean(data, "historyRecordingEnabled", false);
-        String storageMode = parseStorageMode(data);
-        boolean hapticsEnabled = optionalBoolean(data, "hapticsEnabled", true);
-        Map<String, Object> preferences = parsePreferences(data);
-        existing.updateLive(historyRecording, storageMode, hapticsEnabled, preferences, clampedTs, deviceId, serverNow);
-    }
-
-    @Override
-    protected UserSettings newTombstone(UUID id, UUID userId, Instant clampedTs, UUID deviceId, Instant serverNow) {
-        UserSettings settings = new UserSettings(
-                userId, false, "TRANSLATED_ONLY", true, Map.of(), clampedTs, deviceId, serverNow);
-        settings.markTombstone(clampedTs, deviceId, serverNow);
-        return settings;
+    protected void applyTombstoneDefaults(UserSettings entity) {
+        entity.applyFields(false, "TRANSLATED_ONLY", true, Map.of());
     }
 
     private static String parseStorageMode(JsonNode data) {

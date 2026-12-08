@@ -2,6 +2,8 @@ package com.sawt.common.mail;
 
 import com.sawt.common.notification.NotificationRequested;
 import com.sawt.common.notification.RabbitTopologyConfig;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -22,20 +24,12 @@ import java.util.UUID;
 @Slf4j
 @Component
 @ConditionalOnProperty(name = "sawt.notification.consumer-enabled", havingValue = "true", matchIfMissing = true)
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class EmailNotificationConsumer {
 
     private final MailTemplateRenderer templateRenderer;
     private final MailSender mailSender;
     private final ProcessedEmailEventRepository processedEvents;
-
-    EmailNotificationConsumer(
-            MailTemplateRenderer templateRenderer,
-            MailSender mailSender,
-            ProcessedEmailEventRepository processedEvents) {
-        this.templateRenderer = templateRenderer;
-        this.mailSender = mailSender;
-        this.processedEvents = processedEvents;
-    }
 
     /**
      * Consumes a {@link NotificationRequested} event, renders its template, and dispatches the email.

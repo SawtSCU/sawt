@@ -1,5 +1,7 @@
 package com.sawt.common.audit;
 
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Pageable;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -12,6 +14,7 @@ import java.util.List;
 
 @Slf4j
 @Component
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class AuditRetentionJob {
 
     private static final int BATCH_SIZE = 500;
@@ -19,16 +22,6 @@ class AuditRetentionJob {
     private final AuditLogRepository auditLogRepository;
     private final AuditProperties auditProperties;
     private final TransactionTemplate transactionTemplate;
-
-    AuditRetentionJob(
-            AuditLogRepository auditLogRepository,
-            AuditProperties auditProperties,
-            TransactionTemplate transactionTemplate
-    ) {
-        this.auditLogRepository = auditLogRepository;
-        this.auditProperties = auditProperties;
-        this.transactionTemplate = transactionTemplate;
-    }
 
     @Scheduled(cron = "0 30 3 * * *")
     void scheduledPurge() {

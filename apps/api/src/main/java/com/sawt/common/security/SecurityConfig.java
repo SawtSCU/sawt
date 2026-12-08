@@ -1,12 +1,11 @@
 package com.sawt.common.security;
 
-import tools.jackson.databind.ObjectMapper;
 import com.sawt.common.exception.ErrorResponse;
-import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.MediaType;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -30,21 +29,12 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  */
 @Configuration
 @EnableWebSecurity
+@RequiredArgsConstructor
 public class SecurityConfig {
 
-    private final ObjectMapper objectMapper;
+    private final ErrorResponseWriter errorResponseWriter;
     private final RateLimitFilter rateLimitFilter;
     private final SyncPayloadSizeFilter syncPayloadSizeFilter;
-
-    public SecurityConfig(
-            ObjectMapper objectMapper,
-            RateLimitFilter rateLimitFilter,
-            SyncPayloadSizeFilter syncPayloadSizeFilter
-    ) {
-        this.objectMapper = objectMapper;
-        this.rateLimitFilter = rateLimitFilter;
-        this.syncPayloadSizeFilter = syncPayloadSizeFilter;
-    }
 
     /**
      * Declares the main Spring Security filter chain for incoming HTTP requests.
@@ -101,30 +91,23 @@ public class SecurityConfig {
      * Handles unauthenticated requests by returning a standard 401 Unauthorized JSON error envelope.
      */
     private AuthenticationEntryPoint customAuthEntryPoint() {
-        return (request, response, authException) -> {
-            String requestId = RequestIdFilter.getCurrentRequestId();
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-
-            ErrorResponse error = new ErrorResponse(
-                    "UNAUTHORIZED",
-                    "Full authentication is required to access this resource.",
-                    requestId);
-            response.getWriter().write(objectMapper.writeValueAsString(error));
-        };
+        return (request, response, authException) -> errorResponseWriter.write(
+                response,
+                HttpStatus.UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "Full authentication is required to access this resource."
+        );
     }
 
     /**
      * Handles access denied situations by returning a standard 403 Forbidden JSON error envelope.
      */
     private AccessDeniedHandler customAccessDeniedHandler() {
-        return (request, response, accessDeniedException) -> {
-            String requestId = RequestIdFilter.getCurrentRequestId();
-            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-
-            ErrorResponse error = new ErrorResponse("FORBIDDEN", "Access denied.", requestId);
-            response.getWriter().write(objectMapper.writeValueAsString(error));
-        };
+        return (request, response, accessDeniedException) -> errorResponseWriter.write(
+                response,
+                HttpStatus.FORBIDDEN,
+                "FORBIDDEN",
+                "Access denied."
+        );
     }
 }

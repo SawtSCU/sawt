@@ -4,13 +4,15 @@ import com.sawt.common.exception.ApiException;
 import com.sawt.user.dto.SetupStep;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EntityListeners;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
-import org.springframework.data.annotation.LastModifiedDate;
-import org.springframework.data.jpa.domain.support.AuditingEntityListener;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
 import org.springframework.http.HttpStatus;
 
 import java.time.Instant;
@@ -23,39 +25,47 @@ import java.util.UUID;
  */
 @Entity
 @Table(name = "setup_progress")
-@EntityListeners(AuditingEntityListener.class)
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 class SetupProgress {
 
     @Id
     @Column(name = "user_id", nullable = false, updatable = false)
     private UUID userId;
 
+    @Getter(AccessLevel.PACKAGE)
     @Enumerated(EnumType.STRING)
     @Column(name = "current_step", nullable = false, length = 32)
     private SetupStep currentStep;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "connection_completed_at")
     private Instant connectionCompletedAt;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "calibration_completed_at")
     private Instant calibrationCompletedAt;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "emergency_setup_completed_at")
     private Instant emergencySetupCompletedAt;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "phone_compatibility_completed_at")
     private Instant phoneCompatibilityCompletedAt;
 
     @Column(name = "updated_at", nullable = false)
-    @LastModifiedDate
     private Instant updatedAt;
-
-    protected SetupProgress() {}
 
     SetupProgress(UUID userId) {
         this.userId = userId;
         this.currentStep = SetupStep.CONNECTION;
         this.updatedAt = Instant.now();
+    }
+
+    @PrePersist
+    @PreUpdate
+    void onTouch() {
+        updatedAt = Instant.now();
     }
 
     /**
@@ -98,11 +108,4 @@ class SetupProgress {
             currentStep = currentStep.next();
         }
     }
-
-    Instant getConnectionCompletedAt() { return connectionCompletedAt; }
-    Instant getCalibrationCompletedAt() { return calibrationCompletedAt; }
-    Instant getEmergencySetupCompletedAt() { return emergencySetupCompletedAt; }
-    Instant getPhoneCompatibilityCompletedAt() { return phoneCompatibilityCompletedAt; }
-    UUID getUserId() { return userId; }
-    SetupStep getCurrentStep() { return currentStep; }
 }

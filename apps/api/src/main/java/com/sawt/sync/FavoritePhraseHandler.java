@@ -3,7 +3,6 @@ package com.sawt.sync;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
-import java.time.Instant;
 import java.util.UUID;
 
 @Component
@@ -11,11 +10,8 @@ class FavoritePhraseHandler extends AbstractSyncEntityHandler<FavoritePhrase> {
 
     private static final int MAX_LIVE_PHRASES = 500;
 
-    private final FavoritePhraseRepository repository;
-
     FavoritePhraseHandler(FavoritePhraseRepository repository, LwwResolver lwwResolver) {
         super(repository, lwwResolver);
-        this.repository = repository;
     }
 
     @Override
@@ -29,32 +25,21 @@ class FavoritePhraseHandler extends AbstractSyncEntityHandler<FavoritePhrase> {
     }
 
     @Override
-    protected long countLive(UUID userId) {
-        return repository.countByUserIdAndDeletedAtIsNull(userId);
+    protected FavoritePhrase newEmpty() {
+        return new FavoritePhrase();
     }
 
     @Override
-    protected FavoritePhrase newLive(UUID id, UUID userId, JsonNode data, Instant clampedTs, UUID deviceId, Instant serverNow) {
+    protected void applyData(FavoritePhrase entity, JsonNode data) {
         UUID groupId = optionalUuid(data, "groupId");
         String text = requireText(data, "text", 1, 500);
         boolean quickCall = optionalBoolean(data, "quickCall", false);
         int sortOrder = optionalInt(data, "sortOrder", 0);
-        return new FavoritePhrase(id, userId, groupId, text, quickCall, sortOrder, clampedTs, deviceId, serverNow);
+        entity.applyFields(groupId, text, quickCall, sortOrder);
     }
 
     @Override
-    protected void updateLive(FavoritePhrase existing, JsonNode data, Instant clampedTs, UUID deviceId, Instant serverNow) {
-        UUID groupId = optionalUuid(data, "groupId");
-        String text = requireText(data, "text", 1, 500);
-        boolean quickCall = optionalBoolean(data, "quickCall", false);
-        int sortOrder = optionalInt(data, "sortOrder", 0);
-        existing.updateLive(groupId, text, quickCall, sortOrder, clampedTs, deviceId, serverNow);
-    }
-
-    @Override
-    protected FavoritePhrase newTombstone(UUID id, UUID userId, Instant clampedTs, UUID deviceId, Instant serverNow) {
-        FavoritePhrase phrase = new FavoritePhrase(id, userId, null, "deleted", false, 0, clampedTs, deviceId, serverNow);
-        phrase.markTombstone(clampedTs, deviceId, serverNow);
-        return phrase;
+    protected void applyTombstoneDefaults(FavoritePhrase entity) {
+        entity.applyFields(null, "deleted", false, 0);
     }
 }

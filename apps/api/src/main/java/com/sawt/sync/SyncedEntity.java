@@ -3,6 +3,9 @@ package com.sawt.sync;
 import jakarta.persistence.Column;
 import jakarta.persistence.Id;
 import jakarta.persistence.MappedSuperclass;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -11,21 +14,25 @@ import java.util.UUID;
  * Shared sync metadata columns for all Phase 2 PowerSync-replicated tables.
  */
 @MappedSuperclass
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 abstract class SyncedEntity {
 
     @Id
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "user_id", nullable = false, updatable = false)
     private UUID userId;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "client_updated_at", nullable = false)
     private Instant clientUpdatedAt;
 
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "last_modified_device_id", nullable = false)
     private UUID lastModifiedDeviceId;
 
@@ -34,8 +41,6 @@ abstract class SyncedEntity {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
-
-    protected SyncedEntity() {}
 
     protected void initNew(UUID id, UUID userId, Instant clientUpdatedAt, UUID deviceId, Instant serverNow) {
         this.id = id;
@@ -59,14 +64,6 @@ abstract class SyncedEntity {
         this.deletedAt = serverNow;
         this.updatedAt = serverNow;
     }
-
-    UUID getId() { return id; }
-    UUID getUserId() { return userId; }
-    Instant getClientUpdatedAt() { return clientUpdatedAt; }
-    Instant getDeletedAt() { return deletedAt; }
-    UUID getLastModifiedDeviceId() { return lastModifiedDeviceId; }
-    Instant getCreatedAt() { return createdAt; }
-    Instant getUpdatedAt() { return updatedAt; }
 
     boolean isDeleted() { return deletedAt != null; }
 }

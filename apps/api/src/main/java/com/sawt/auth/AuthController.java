@@ -13,7 +13,9 @@ import com.sawt.auth.dto.ResetPasswordRequest;
 import com.sawt.auth.dto.SignupRequest;
 import com.sawt.auth.dto.SignupResponse;
 import com.sawt.auth.dto.VerifyEmailRequest;
+import com.sawt.common.security.JwtUtils;
 import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -23,17 +25,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.UUID;
-
 @RestController
 @RequestMapping("/api/v1/auth")
+@RequiredArgsConstructor
 public class AuthController {
 
     private final AuthService authService;
-
-    public AuthController(AuthService authService) {
-        this.authService = authService;
-    }
 
     @PostMapping("/signup")
     @ResponseStatus(HttpStatus.CREATED)
@@ -71,8 +68,7 @@ public class AuthController {
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody LogoutRequest request
     ) {
-        UUID userId = UUID.fromString(jwt.getSubject());
-        return authService.logout(userId, request);
+        return authService.logout(JwtUtils.userId(jwt), request);
     }
 
     @PostMapping("/forgot-password")

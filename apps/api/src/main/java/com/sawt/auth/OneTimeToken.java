@@ -4,6 +4,9 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -15,6 +18,7 @@ import java.util.UUID;
  */
 @Entity
 @Table(name = "one_time_tokens")
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class OneTimeToken {
 
     public static final String TYPE_EMAIL_VERIFICATION = "EMAIL_VERIFICATION";
@@ -24,6 +28,7 @@ public class OneTimeToken {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "user_id", nullable = false, updatable = false)
     private UUID userId;
 
@@ -41,8 +46,6 @@ public class OneTimeToken {
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
-
-    protected OneTimeToken() {}
 
     OneTimeToken(
             UUID id,
@@ -67,12 +70,4 @@ public class OneTimeToken {
     void markUsed(Instant now) {
         this.usedAt = now;
     }
-
-    UUID getId() { return id; }
-    UUID getUserId() { return userId; }
-    String getType() { return type; }
-    String getTokenHash() { return tokenHash; }
-    Instant getExpiresAt() { return expiresAt; }
-    Instant getUsedAt() { return usedAt; }
-    Instant getCreatedAt() { return createdAt; }
 }

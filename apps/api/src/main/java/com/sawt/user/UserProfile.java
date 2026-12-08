@@ -2,14 +2,17 @@ package com.sawt.user;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EntityListeners;
 import jakarta.persistence.Id;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
-import org.springframework.data.annotation.LastModifiedDate;
-import org.springframework.data.jpa.domain.support.AuditingEntityListener;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
 
 import java.time.Instant;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * 1:1 personal profile and localization preferences entity mapped to {@code user_profiles}.
@@ -18,36 +21,39 @@ import java.util.UUID;
  */
 @Entity
 @Table(name = "user_profiles")
-@EntityListeners(AuditingEntityListener.class)
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 class UserProfile {
 
     @Id
     @Column(name = "user_id", nullable = false, updatable = false)
     private UUID userId;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "first_name", nullable = false, length = 50)
     private String firstName;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "last_name", nullable = false, length = 50)
     private String lastName;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "picture_url", nullable = false, length = 512)
     private String pictureUrl;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "arabic_audio_language", length = 16)
     private String arabicAudioLanguage;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "sign_language_dialect", length = 32)
     private String signLanguageDialect;
 
+    @Getter(AccessLevel.PACKAGE)
     @Column(name = "interface_language", length = 8)
     private String interfaceLanguage;
 
     @Column(name = "updated_at", nullable = false)
-    @LastModifiedDate
     private Instant updatedAt;
-
-    protected UserProfile() {}
 
     UserProfile(UUID userId, String firstName, String lastName, String pictureUrl) {
         this.userId = userId;
@@ -57,6 +63,12 @@ class UserProfile {
         this.updatedAt = Instant.now();
     }
 
+    @PrePersist
+    @PreUpdate
+    void onTouch() {
+        updatedAt = Instant.now();
+    }
+
     /**
      * Updates user display names, ignoring null or blank inputs and trimming leading/trailing whitespace.
      *
@@ -64,12 +76,8 @@ class UserProfile {
      * @param lastName updated last name (optional)
      */
     void updateNames(String firstName, String lastName) {
-        if (firstName != null && !firstName.isBlank()) {
-            this.firstName = firstName.trim();
-        }
-        if (lastName != null && !lastName.isBlank()) {
-            this.lastName = lastName.trim();
-        }
+        updateIfPresent(firstName, v -> this.firstName = v);
+        updateIfPresent(lastName, v -> this.lastName = v);
     }
 
     /**
@@ -80,23 +88,14 @@ class UserProfile {
      * @param interfaceLanguage application UI language code (e.g. {@code ar} or {@code en})
      */
     void updateOnboardingLanguages(String arabicAudioLanguage, String signLanguageDialect, String interfaceLanguage) {
-        if (arabicAudioLanguage != null && !arabicAudioLanguage.isBlank()) {
-            this.arabicAudioLanguage = arabicAudioLanguage.trim();
-        }
-        if (signLanguageDialect != null && !signLanguageDialect.isBlank()) {
-            this.signLanguageDialect = signLanguageDialect.trim();
-        }
-        if (interfaceLanguage != null && !interfaceLanguage.isBlank()) {
-            this.interfaceLanguage = interfaceLanguage.trim();
-        }
+        updateIfPresent(arabicAudioLanguage, v -> this.arabicAudioLanguage = v);
+        updateIfPresent(signLanguageDialect, v -> this.signLanguageDialect = v);
+        updateIfPresent(interfaceLanguage, v -> this.interfaceLanguage = v);
     }
 
-    String getArabicAudioLanguage() { return arabicAudioLanguage; }
-    String getSignLanguageDialect() { return signLanguageDialect; }
-    String getInterfaceLanguage() { return interfaceLanguage; }
-
-    UUID getUserId() { return userId; }
-    String getFirstName() { return firstName; }
-    String getLastName() { return lastName; }
-    String getPictureUrl() { return pictureUrl; }
+    private static void updateIfPresent(String value, Consumer<String> setter) {
+        if (value != null && !value.isBlank()) {
+            setter.accept(value.trim());
+        }
+    }
 }

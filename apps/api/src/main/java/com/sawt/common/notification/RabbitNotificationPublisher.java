@@ -1,5 +1,7 @@
 package com.sawt.common.notification;
 
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.core.MessageDeliveryMode;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -18,16 +20,13 @@ import java.util.concurrent.TimeUnit;
  */
 @Component
 @ConditionalOnProperty(name = "sawt.notification.broker-enabled", havingValue = "true", matchIfMissing = true)
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class RabbitNotificationPublisher implements NotificationPublisher {
 
     /** Maximum wait duration for RabbitMQ broker publisher confirmation before timing out. */
     private static final long CONFIRM_TIMEOUT_SECONDS = 5L;
 
     private final RabbitTemplate rabbitTemplate;
-
-    RabbitNotificationPublisher(RabbitTemplate rabbitTemplate) {
-        this.rabbitTemplate = rabbitTemplate;
-    }
 
     /**
      * Publishes a {@link NotificationRequested} event to RabbitMQ with persistent delivery and awaits publisher confirm.
@@ -37,7 +36,7 @@ class RabbitNotificationPublisher implements NotificationPublisher {
      */
     @Override
     public void publish(NotificationRequested event) {
-        String routingKey = "email." + event.type().name().toLowerCase();
+        String routingKey = event.type().routingKey();
         CorrelationData correlationData = new CorrelationData(event.eventId().toString());
 
         // Configure message persistence and correlation ID to support broker survivability and consumer deduplication

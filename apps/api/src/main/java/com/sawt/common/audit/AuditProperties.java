@@ -4,8 +4,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "sawt.audit")
 record AuditProperties(
-        int retentionDays,
-        boolean trustForwardedFor
+        int retentionDays
 ) {
     AuditProperties {
         if (retentionDays <= 0) {

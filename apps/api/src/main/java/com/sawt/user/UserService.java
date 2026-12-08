@@ -12,6 +12,8 @@ import com.sawt.user.dto.UpdateSetupStatusRequest;
 import com.sawt.user.dto.UserCredentialsView;
 import com.sawt.user.dto.UserProfileResponse;
 import com.sawt.user.dto.UserSummaryDto;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,24 +32,13 @@ import java.util.UUID;
  * than accessing user repositories or entities directly.
  */
 @Service
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class UserService {
 
     private final UserRepository userRepository;
     private final UserProfileRepository userProfileRepository;
     private final SetupProgressRepository setupProgressRepository;
     private final DeviceRepository deviceRepository;
-
-    UserService(
-            UserRepository userRepository,
-            UserProfileRepository userProfileRepository,
-            SetupProgressRepository setupProgressRepository,
-            DeviceRepository deviceRepository
-    ) {
-        this.userRepository = userRepository;
-        this.userProfileRepository = userProfileRepository;
-        this.setupProgressRepository = setupProgressRepository;
-        this.deviceRepository = deviceRepository;
-    }
 
     /**
      * Atomically creates a {@code User}, {@code UserProfile}, and initial {@code SetupProgress}
@@ -76,11 +67,7 @@ public class UserService {
         userRepository.save(user);
 
         String pictureUrl = buildDefaultAvatarUrl(firstName, lastName);
-        UserProfile profile = new UserProfile(userId, firstName.trim(), lastName.trim(), pictureUrl);
-        userProfileRepository.save(profile);
-
-        SetupProgress setupProgress = new SetupProgress(userId);
-        setupProgressRepository.save(setupProgress);
+        initializeProfileAndSetup(userId, firstName.trim(), lastName.trim(), pictureUrl);
 
         return Optional.of(userId);
     }
@@ -113,7 +100,7 @@ public class UserService {
                 );
             }
             boolean wasUnverified = !existing.isEmailVerified();
-            existing.linkGoogleAccount(command.googleSub(), Instant.now(), wasUnverified);
+            existing.linkGoogleAccount(command.googleSub(), Instant.now());
             userRepository.save(existing);
             return new GoogleUserProvisionResult(existing.getId(), false, true, wasUnverified);
         }
@@ -127,11 +114,7 @@ public class UserService {
         String safeLastName = sanitizeNamePart(command.lastName(), "User");
         String safePictureUrl = sanitizePictureUrl(command.pictureUrl(), safeFirstName, safeLastName);
 
-        UserProfile profile = new UserProfile(userId, safeFirstName, safeLastName, safePictureUrl);
-        userProfileRepository.save(profile);
-
-        SetupProgress setupProgress = new SetupProgress(userId);
-        setupProgressRepository.save(setupProgress);
+        initializeProfileAndSetup(userId, safeFirstName, safeLastName, safePictureUrl);
 
         return new GoogleUserProvisionResult(userId, true, false, false);
     }
@@ -203,7 +186,7 @@ public class UserService {
      */
     @Transactional(readOnly = true)
     public boolean ownsDevice(UUID userId, UUID clientDeviceId) {
-        return deviceRepository.findByUserIdAndDeviceId(userId, clientDeviceId).isPresent();
+        return findInternalDeviceId(userId, clientDeviceId).isPresent();
     }
 
     /**
@@ -211,13 +194,9 @@ public class UserService {
      */
     @Transactional(readOnly = true)
     public UserSummaryDto getUserSummary(UUID userId) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new IllegalStateException("User not found: " + userId));
-        UserProfile profile = userProfileRepository.findById(userId)
-                .orElseThrow(() -> new IllegalStateException("UserProfile not found: " + userId));
-        SetupStep setupStep = setupProgressRepository.findById(userId)
-                .map(SetupProgress::getCurrentStep)
-                .orElse(SetupStep.CONNECTION);
+        User user = findUserOrThrow(userId);
+        UserProfile profile = findProfileOrThrow(userId);
+        SetupStep setupStep = currentSetupStep(userId);
 
         return new UserSummaryDto(
                 user.getId(),
@@ -234,27 +213,7 @@ public class UserService {
      */
     @Transactional(readOnly = true)
     public UserProfileResponse getProfile(UUID userId) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new IllegalStateException("User not found: " + userId));
-        UserProfile profile = userProfileRepository.findById(userId)
-                .orElseThrow(() -> new IllegalStateException("UserProfile not found: " + userId));
-        SetupStep setupStep = setupProgressRepository.findById(userId)
-                .map(SetupProgress::getCurrentStep)
-                .orElse(SetupStep.CONNECTION);
-
-        return new UserProfileResponse(
-                new UserProfileResponse.ProfileData(
-                        user.getId(),
-                        user.getEmail(),
-                        profile.getFirstName(),
-                        profile.getLastName(),
-                        profile.getPictureUrl(),
-                        profile.getArabicAudioLanguage(),
-                        profile.getSignLanguageDialect(),
-                        profile.getInterfaceLanguage(),
-                        setupStep
-                )
-        );
+        return buildProfileResponse(userId, findProfileOrThrow(userId));
     }
 
     /**
@@ -262,13 +221,12 @@ public class UserService {
      */
     @Transactional
     public UserProfileResponse updateProfile(UUID userId, UpdateProfileRequest request) {
-        UserProfile profile = userProfileRepository.findById(userId)
-                .orElseThrow(() -> new IllegalStateException("UserProfile not found: " + userId));
+        UserProfile profile = findProfileOrThrow(userId);
 
         profile.updateNames(request.firstName(), request.lastName());
         userProfileRepository.save(profile);
 
-        return getProfile(userId);
+        return buildProfileResponse(userId, profile);
     }
 
     /**
@@ -276,8 +234,7 @@ public class UserService {
      */
     @Transactional
     public UserProfileResponse updateOnboardingProfile(UUID userId, UpdateOnboardingProfileRequest request) {
-        UserProfile profile = userProfileRepository.findById(userId)
-                .orElseThrow(() -> new IllegalStateException("UserProfile not found: " + userId));
+        UserProfile profile = findProfileOrThrow(userId);
 
         profile.updateOnboardingLanguages(
                 request.arabicAudioLanguage(),
@@ -286,7 +243,7 @@ public class UserService {
         );
         userProfileRepository.save(profile);
 
-        return getProfile(userId);
+        return buildProfileResponse(userId, profile);
     }
 
     /**
@@ -323,8 +280,7 @@ public class UserService {
      */
     @Transactional
     public void markEmailVerified(UUID userId) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new IllegalStateException("User not found: " + userId));
+        User user = findUserOrThrow(userId);
         user.markEmailVerified(Instant.now());
         userRepository.save(user);
     }
@@ -337,10 +293,49 @@ public class UserService {
      */
     @Transactional
     public void updatePassword(UUID userId, String newPasswordHash) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new IllegalStateException("User not found: " + userId));
+        User user = findUserOrThrow(userId);
         user.updatePasswordHash(newPasswordHash);
         userRepository.save(user);
+    }
+
+    private void initializeProfileAndSetup(UUID userId, String firstName, String lastName, String pictureUrl) {
+        userProfileRepository.save(new UserProfile(userId, firstName, lastName, pictureUrl));
+        setupProgressRepository.save(new SetupProgress(userId));
+    }
+
+    private User findUserOrThrow(UUID userId) {
+        return userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalStateException("User not found: " + userId));
+    }
+
+    private UserProfile findProfileOrThrow(UUID userId) {
+        return userProfileRepository.findById(userId)
+                .orElseThrow(() -> new IllegalStateException("UserProfile not found: " + userId));
+    }
+
+    private SetupStep currentSetupStep(UUID userId) {
+        return setupProgressRepository.findById(userId)
+                .map(SetupProgress::getCurrentStep)
+                .orElse(SetupStep.CONNECTION);
+    }
+
+    private UserProfileResponse buildProfileResponse(UUID userId, UserProfile profile) {
+        User user = findUserOrThrow(userId);
+        SetupStep setupStep = currentSetupStep(userId);
+
+        return new UserProfileResponse(
+                new UserProfileResponse.ProfileData(
+                        user.getId(),
+                        user.getEmail(),
+                        profile.getFirstName(),
+                        profile.getLastName(),
+                        profile.getPictureUrl(),
+                        profile.getArabicAudioLanguage(),
+                        profile.getSignLanguageDialect(),
+                        profile.getInterfaceLanguage(),
+                        setupStep
+                )
+        );
     }
 
     private static String normalizeEmail(String email) {
