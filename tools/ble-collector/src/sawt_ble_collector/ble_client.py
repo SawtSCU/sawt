@@ -7,12 +7,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import logging
 from pathlib import Path
+import queue
+import threading
 import time
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from bleak import BleakClient, BleakScanner
 
 from sawt_ble_collector.protocol import (
+    BadPacketRecord,
     DEFAULT_DEVICE_NAME_PREFIXES,
     DEFAULT_IMU_CHAR_UUID,
     DEFAULT_SEMG_CHAR_UUID,
@@ -22,12 +25,12 @@ from sawt_ble_collector.protocol import (
     FIRMWARE_REVISION_CHAR_UUID,
     ImuSample,
     PacketDecodeError,
-    SEMG_BT11_FRAME_SIZE_BYTES,
+    SEMG_PACKET_SIZE_BYTES,
     SemgBt11Frame,
+    SemgBt11StreamReassembler,
     SemgSample,
-    decode_imu_packet,
-    decode_semg_bt11_frame,
-    decode_semg_payload,
+    decode_imu_packets,
+    decode_semg_packet,
 )
 from sawt_ble_collector.storage import (
     FolderStructure,
@@ -65,6 +68,9 @@ class CollectionSummary:
     semg_packets_received: int = 0
     semg_malformed_packets_dropped: int = 0
     semg_firmware_version: str | None = None
+    bad_packets_path: Path | None = None
+    imu_mtu: int | None = None
+    semg_mtu: int | None = None
 
 
 class BleGattClient(Protocol):
@@ -218,7 +224,7 @@ async def resolve_device(
         if not matches:
             raise RuntimeError(
                 "No Sawt or XIAO-IMU BLE devices found. "
-                "Power on the armband or run 'sawt-ble-collector scan --all'."
+                "Power on the armband and click 'Scan Both' in the GUI."
             )
         if len(matches) > 1:
             candidates = ", ".join(
@@ -226,7 +232,7 @@ async def resolve_device(
             )
             raise RuntimeError(
                 f"Multiple matching BLE devices found: {candidates}. "
-                "Re-run with --device <address-or-name>."
+                "Select a specific device from the dropdown in the GUI."
             )
         return matches[0]
 
@@ -248,7 +254,7 @@ async def resolve_device(
     if not matches:
         raise RuntimeError(
             f"BLE device '{device_query}' not found during {timeout:.1f}s scan. "
-            "Run 'sawt-ble-collector scan --all' to list nearby devices."
+            "Click 'Scan Both' in the GUI to list nearby devices."
         )
     if len(matches) > 1:
         candidates = ", ".join(
@@ -256,7 +262,7 @@ async def resolve_device(
         )
         raise RuntimeError(
             f"Multiple devices matched '{device_query}': {candidates}. "
-            "Select a specific device by BLE address with --device <address>."
+            "Select a specific device by BLE address in the GUI."
         )
     return matches[0]
 
@@ -300,6 +306,17 @@ def _verify_imu_characteristic(
         )
 
 
+def _try_read_mtu_size(client: Any) -> int | None:
+    """Best-effort lookup of negotiated ATT MTU size on a connected BLE client."""
+    try:
+        mtu = getattr(client, "mtu_size", None)
+    except Exception:  # noqa: BLE001
+        return None
+    if isinstance(mtu, int) and mtu > 0:
+        return mtu
+    return None
+
+
 async def collect_from_client(
     client: BleGattClient,
     *,
@@ -318,12 +335,14 @@ async def collect_from_client(
     folder_structure: FolderStructure = "sentence_person_takes",
     on_sample: Callable[[ImuSample, str, int], None] | None = None,
     on_malformed: Callable[[str], None] | None = None,
+    on_bad_packet: Callable[[BadPacketRecord], None] | None = None,
+    on_mtu: Callable[[str, int | None], None] | None = None,
 ) -> CollectionSummary:
     """Subscribe to IMU notifications on an already-connected GATT client.
 
-    Decodes each 12-byte packet, logs malformed lengths with a warning and
-    continues collecting, and always stops notifications and finalizes session
-    files on normal exit, duration timeout, disconnect, or cancellation.
+    Decodes each 12*N-byte packet off the BLE callback thread via a dedicated
+    writer queue, logs and persists malformed payloads to bad_packets.jsonl,
+    and always stops notifications and drains queued packets before closing.
     """
     if duration_s is not None and duration_s <= 0:
         raise ValueError("duration_s must be positive when specified")
@@ -332,6 +351,9 @@ async def collect_from_client(
         client, service_uuid=service_uuid, char_uuid=char_uuid
     )
     firmware_version = await _try_read_firmware_version(client)
+    imu_mtu = _try_read_mtu_size(client)
+    if on_mtu is not None:
+        on_mtu("imu", imu_mtu)
 
     writer = SessionWriter(
         output_dir,
@@ -344,37 +366,64 @@ async def collect_from_client(
         signing_label=signing_label,
         sample_name=sample_name,
         quality_status=quality_status,
+        folder_structure=folder_structure,
+        mtu_size=imu_mtu,
     )
 
-    def _on_notification(_sender: Any, data: bytearray) -> None:
-        # Capture host receive time immediately on callback entry.
-        receive_utc = utc_now_iso()
-        receive_monotonic_ns = time.monotonic_ns()
-        try:
-            sample = decode_imu_packet(data)
-        except PacketDecodeError as exc:
-            writer.record_malformed_packet()
-            logger.warning("Dropping malformed BLE packet: %s", exc)
-            if on_malformed is not None:
-                on_malformed(str(exc))
-            return
+    raw_queue: queue.SimpleQueue[tuple[str, int, bytes] | None] = queue.SimpleQueue()
 
-        writer.write_sample(
-            sample,
-            host_receive_utc=receive_utc,
-            host_receive_monotonic_ns=receive_monotonic_ns,
-        )
-        if on_sample is not None:
-            on_sample(sample, receive_utc, receive_monotonic_ns)
+    def _drain_imu() -> None:
+        while True:
+            item = raw_queue.get()
+            if item is None:
+                break
+            receive_utc, receive_monotonic_ns, raw_bytes = item
+            try:
+                samples = decode_imu_packets(raw_bytes)
+            except PacketDecodeError as exc:
+                record = BadPacketRecord(
+                    device="imu",
+                    host_receive_utc=receive_utc,
+                    host_receive_monotonic_ns=receive_monotonic_ns,
+                    length=len(raw_bytes),
+                    reason=str(exc),
+                    raw_hex=raw_bytes.hex(" "),
+                )
+                writer.record_bad_packet(record)
+                logger.warning("Dropping malformed BLE packet: %s", exc)
+                if on_bad_packet is not None:
+                    on_bad_packet(record)
+                if on_malformed is not None:
+                    on_malformed(str(exc))
+                continue
+
+            for sample in samples:
+                writer.write_sample(
+                    sample,
+                    host_receive_utc=receive_utc,
+                    host_receive_monotonic_ns=receive_monotonic_ns,
+                )
+                if on_sample is not None:
+                    on_sample(sample, receive_utc, receive_monotonic_ns)
+
+    writer_thread = threading.Thread(
+        target=_drain_imu, name="sawt-imu-writer", daemon=True
+    )
+    writer_thread.start()
+
+    def _on_notification(_sender: Any, data: bytearray) -> None:
+        # Capture host receive time immediately and enqueue raw bytes off-thread.
+        raw_queue.put((utc_now_iso(), time.monotonic_ns(), bytes(data)))
 
     subscribed = False
     try:
         await client.start_notify(char_uuid, _on_notification)
         subscribed = True
         logger.info(
-            "Collecting IMU notifications from %s (%s) into %s",
+            "Collecting IMU notifications from %s (%s, mtu=%s) into %s",
             device_name or "<unnamed>",
             device_address or "<unknown>",
+            imu_mtu,
             writer.session_dir,
         )
 
@@ -411,6 +460,8 @@ async def collect_from_client(
                 await client.stop_notify(char_uuid)
             except Exception as exc:  # noqa: BLE001 - best-effort cleanup on shutdown
                 logger.debug("Error stopping notifications during cleanup: %s", exc)
+        raw_queue.put(None)
+        await asyncio.to_thread(writer_thread.join)
         writer.close()
 
     return CollectionSummary(
@@ -420,56 +471,9 @@ async def collect_from_client(
         packets_received=writer.packets_received,
         malformed_packets_dropped=writer.malformed_packets_dropped,
         firmware_version=firmware_version,
+        bad_packets_path=writer.bad_packets_path,
+        imu_mtu=imu_mtu,
     )
-
-
-async def collect_session(
-    *,
-    device_query: str | None,
-    output_dir: Path,
-    duration_s: float | None = None,
-    scan_timeout: float = 5.0,
-    service_uuid: str = DEFAULT_SERVICE_UUID,
-    char_uuid: str = DEFAULT_IMU_CHAR_UUID,
-    stop_event: asyncio.Event | None = None,
-    signing_label: SigningLabel | None = None,
-    sample_name: str | None = None,
-    quality_status: QualityStatus = "valid",
-    folder_structure: FolderStructure = "sentence_person_takes",
-    on_sample: Callable[[ImuSample, str, int], None] | None = None,
-    on_malformed: Callable[[str], None] | None = None,
-) -> CollectionSummary:
-    """Resolve a real BLE device, connect via BleakClient, and collect a session."""
-    target = await resolve_device(
-        device_query, timeout=scan_timeout, service_uuid=service_uuid
-    )
-    disconnected_event = asyncio.Event()
-
-    def _on_disconnect(_client: BleakClient) -> None:
-        disconnected_event.set()
-
-    client_target = target.ble_device if target.ble_device is not None else target.address
-    async with BleakClient(
-        client_target, disconnected_callback=_on_disconnect
-    ) as client:
-        return await collect_from_client(
-            client,
-            output_dir=output_dir,
-            service_uuid=service_uuid,
-            char_uuid=char_uuid,
-            device_name=target.name,
-            device_address=target.address,
-            duration_s=duration_s,
-            stop_event=stop_event,
-            disconnected_event=disconnected_event,
-            simulated=False,
-            signing_label=signing_label,
-            sample_name=sample_name,
-            quality_status=quality_status,
-            folder_structure=folder_structure,
-            on_sample=on_sample,
-            on_malformed=on_malformed,
-        )
 
 
 async def collect_dual_from_clients(
@@ -498,6 +502,8 @@ async def collect_dual_from_clients(
     on_semg_sample: Callable[[SemgSample, str, int], None] | None = None,
     on_semg_frame: Callable[[SemgBt11Frame, str, int], None] | None = None,
     on_semg_malformed: Callable[[str], None] | None = None,
+    on_bad_packet: Callable[[BadPacketRecord], None] | None = None,
+    on_mtu: Callable[[str, int | None], None] | None = None,
 ) -> CollectionSummary:
     """Subscribe to both IMU and 8-channel sEMG notifications simultaneously."""
     if duration_s is not None and duration_s <= 0:
@@ -511,6 +517,11 @@ async def collect_dual_from_clients(
     )
     imu_fw = await _try_read_firmware_version(imu_client)
     semg_fw = await _try_read_firmware_version(semg_client)
+    imu_mtu = _try_read_mtu_size(imu_client)
+    semg_mtu = _try_read_mtu_size(semg_client)
+    if on_mtu is not None:
+        on_mtu("imu", imu_mtu)
+        on_mtu("semg", semg_mtu)
 
     writer = SessionWriter(
         output_dir,
@@ -530,66 +541,117 @@ async def collect_dual_from_clients(
         semg_device_name=semg_device_name,
         semg_device_address=semg_device_address,
         semg_firmware_version=semg_fw,
+        mtu_size=imu_mtu,
+        semg_mtu_size=semg_mtu,
     )
 
-    def _on_imu(_sender: Any, data: bytearray) -> None:
-        receive_utc = utc_now_iso()
-        receive_monotonic_ns = time.monotonic_ns()
-        try:
-            sample = decode_imu_packet(data)
-        except PacketDecodeError as exc:
-            writer.record_malformed_packet()
-            logger.warning("Dropping malformed IMU packet: %s", exc)
-            if on_malformed is not None:
-                on_malformed(str(exc))
-            return
+    raw_queue: queue.SimpleQueue[
+        tuple[Literal["imu", "semg"], str, int, bytes] | None
+    ] = queue.SimpleQueue()
+    reassembler = SemgBt11StreamReassembler()
 
-        writer.write_sample(
-            sample,
+    def _emit_bad(
+        device: Literal["imu", "semg"],
+        receive_utc: str,
+        receive_monotonic_ns: int,
+        reason: str,
+        bad_bytes: bytes,
+    ) -> None:
+        record = BadPacketRecord(
+            device=device,
             host_receive_utc=receive_utc,
             host_receive_monotonic_ns=receive_monotonic_ns,
+            length=len(bad_bytes),
+            reason=reason,
+            raw_hex=bad_bytes.hex(" "),
         )
-        if on_sample is not None:
-            on_sample(sample, receive_utc, receive_monotonic_ns)
+        writer.record_bad_packet(record)
+        logger.warning(
+            "Dropping malformed %s packet (%d B): %s",
+            device.upper(),
+            len(bad_bytes),
+            reason,
+        )
+        if on_bad_packet is not None:
+            on_bad_packet(record)
+        if device == "imu" and on_malformed is not None:
+            on_malformed(reason)
+        elif device == "semg" and on_semg_malformed is not None:
+            on_semg_malformed(reason)
+
+    def _drain_dual() -> None:
+        last_semg_utc = utc_now_iso()
+        last_semg_mono_ns = time.monotonic_ns()
+        while True:
+            item = raw_queue.get()
+            if item is None:
+                break
+            device, receive_utc, receive_monotonic_ns, raw_bytes = item
+            if device == "imu":
+                try:
+                    samples = decode_imu_packets(raw_bytes)
+                except PacketDecodeError as exc:
+                    _emit_bad("imu", receive_utc, receive_monotonic_ns, str(exc), raw_bytes)
+                    continue
+                for sample in samples:
+                    writer.write_sample(
+                        sample,
+                        host_receive_utc=receive_utc,
+                        host_receive_monotonic_ns=receive_monotonic_ns,
+                    )
+                    if on_sample is not None:
+                        on_sample(sample, receive_utc, receive_monotonic_ns)
+            else:
+                last_semg_utc = receive_utc
+                last_semg_mono_ns = receive_monotonic_ns
+                # Legacy 16-byte <8h placeholder packet (only when stream buffer is empty)
+                if reassembler.pending_bytes == 0 and len(raw_bytes) == SEMG_PACKET_SIZE_BYTES:
+                    try:
+                        legacy_sample = decode_semg_packet(raw_bytes)
+                    except PacketDecodeError as exc:
+                        _emit_bad("semg", receive_utc, receive_monotonic_ns, str(exc), raw_bytes)
+                        continue
+                    writer.write_semg_sample(
+                        legacy_sample,
+                        host_receive_utc=receive_utc,
+                        host_receive_monotonic_ns=receive_monotonic_ns,
+                    )
+                    if on_semg_sample is not None:
+                        on_semg_sample(legacy_sample, receive_utc, receive_monotonic_ns)
+                    continue
+
+                frames, bad_chunks = reassembler.feed(raw_bytes)
+                for reason, bad_bytes in bad_chunks:
+                    _emit_bad("semg", receive_utc, receive_monotonic_ns, reason, bad_bytes)
+                for frame in frames:
+                    for sample in frame.samples:
+                        writer.write_semg_sample(
+                            sample,
+                            host_receive_utc=receive_utc,
+                            host_receive_monotonic_ns=receive_monotonic_ns,
+                            device_timestamp_ms=frame.timestamp_ms,
+                            accel_xyz=frame.accel_xyz,
+                            gyro_xyz=frame.gyro_xyz,
+                            angles_pry=frame.angles_pry,
+                        )
+                    if on_semg_frame is not None:
+                        on_semg_frame(frame, receive_utc, receive_monotonic_ns)
+                    if on_semg_sample is not None and frame.samples:
+                        on_semg_sample(frame.samples[-1], receive_utc, receive_monotonic_ns)
+
+        for reason, trailing_bytes in reassembler.flush():
+            _emit_bad("semg", last_semg_utc, last_semg_mono_ns, reason, trailing_bytes)
+
+    writer_thread = threading.Thread(
+        target=_drain_dual, name="sawt-dual-writer", daemon=True
+    )
+    writer_thread.start()
+
+    def _on_imu(_sender: Any, data: bytearray) -> None:
+        raw_queue.put(("imu", utc_now_iso(), time.monotonic_ns(), bytes(data)))
 
     def _on_semg(_sender: Any, data: bytearray) -> None:
-        receive_utc = utc_now_iso()
-        receive_monotonic_ns = time.monotonic_ns()
-        frame: SemgBt11Frame | None = None
-        try:
-            if len(data) == SEMG_BT11_FRAME_SIZE_BYTES:
-                frame = decode_semg_bt11_frame(data)
-                samples = list(frame.samples)
-            else:
-                samples = decode_semg_payload(data)
-        except PacketDecodeError as exc:
-            writer.record_semg_malformed_packet()
-            logger.warning("Dropping malformed sEMG packet: %s", exc)
-            if on_semg_malformed is not None:
-                on_semg_malformed(str(exc))
-            return
-
-        for sample in samples:
-            if frame is not None:
-                writer.write_semg_sample(
-                    sample,
-                    host_receive_utc=receive_utc,
-                    host_receive_monotonic_ns=receive_monotonic_ns,
-                    device_timestamp_ms=frame.timestamp_ms,
-                    accel_xyz=frame.accel_xyz,
-                    gyro_xyz=frame.gyro_xyz,
-                    angles_pry=frame.angles_pry,
-                )
-            else:
-                writer.write_semg_sample(
-                    sample,
-                    host_receive_utc=receive_utc,
-                    host_receive_monotonic_ns=receive_monotonic_ns,
-                )
-        if frame is not None and on_semg_frame is not None:
-            on_semg_frame(frame, receive_utc, receive_monotonic_ns)
-        if on_semg_sample is not None and samples:
-            on_semg_sample(samples[-1], receive_utc, receive_monotonic_ns)
+        raw_queue.put(("semg", utc_now_iso(), time.monotonic_ns(), bytes(data)))
 
     imu_sub = False
     semg_sub = False
@@ -599,9 +661,11 @@ async def collect_dual_from_clients(
         await semg_client.start_notify(semg_char_uuid, _on_semg)
         semg_sub = True
         logger.info(
-            "Collecting dual IMU (%s) + sEMG (%s) into %s",
+            "Collecting dual IMU (%s, mtu=%s) + sEMG (%s, mtu=%s) into %s",
             imu_device_address or "<unknown>",
+            imu_mtu,
             semg_device_address or "<unknown>",
+            semg_mtu,
             writer.session_dir,
         )
 
@@ -642,6 +706,8 @@ async def collect_dual_from_clients(
                 await semg_client.stop_notify(semg_char_uuid)
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Error stopping sEMG notifications: %s", exc)
+        raw_queue.put(None)
+        await asyncio.to_thread(writer_thread.join)
         writer.close()
 
     return CollectionSummary(
@@ -655,6 +721,9 @@ async def collect_dual_from_clients(
         semg_packets_received=writer.semg_packets_received,
         semg_malformed_packets_dropped=writer.semg_malformed_packets_dropped,
         semg_firmware_version=semg_fw,
+        bad_packets_path=writer.bad_packets_path,
+        imu_mtu=imu_mtu,
+        semg_mtu=semg_mtu,
     )
 
 
@@ -679,6 +748,8 @@ async def collect_dual_session(
     on_semg_sample: Callable[[SemgSample, str, int], None] | None = None,
     on_semg_frame: Callable[[SemgBt11Frame, str, int], None] | None = None,
     on_semg_malformed: Callable[[str], None] | None = None,
+    on_bad_packet: Callable[[BadPacketRecord], None] | None = None,
+    on_mtu: Callable[[str, int | None], None] | None = None,
 ) -> CollectionSummary:
     """Resolve and connect both IMU and SEMG PRO devices, then collect simultaneously."""
     imu_target = await resolve_device(
@@ -690,7 +761,7 @@ async def collect_dual_session(
     if imu_target.address == semg_target.address:
         raise RuntimeError(
             "IMU and SEMG PRO resolved to the same BLE address. "
-            "Specify distinct --device and --semg-device values."
+            "Select distinct IMU and SEMG PRO devices in the GUI."
         )
 
     disconnected_event = asyncio.Event()
@@ -737,4 +808,6 @@ async def collect_dual_session(
             on_semg_sample=on_semg_sample,
             on_semg_frame=on_semg_frame,
             on_semg_malformed=on_semg_malformed,
+            on_bad_packet=on_bad_packet,
+            on_mtu=on_mtu,
         )

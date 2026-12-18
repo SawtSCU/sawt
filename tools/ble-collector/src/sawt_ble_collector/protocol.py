@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import struct
+from typing import Literal
 
 # Prototype contract identifier until a versioned spec exists under contracts/ble/.
 CONTRACT_VERSION = "xiao-imu-proto-v0"
@@ -55,7 +56,19 @@ SEMG_BT11_TIMESTAMP_STRUCT = struct.Struct(">I")
 
 
 class PacketDecodeError(ValueError):
-    """Raised when a received IMU BLE payload does not match the 12-byte format."""
+    """Raised when a received BLE payload does not match the expected wire format."""
+
+
+@dataclass(frozen=True, slots=True)
+class BadPacketRecord:
+    """Diagnostic record for a malformed or discarded BLE payload chunk."""
+
+    device: Literal["imu", "semg"]
+    host_receive_utc: str
+    host_receive_monotonic_ns: int
+    length: int
+    reason: str
+    raw_hex: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +131,33 @@ def decode_imu_packet(payload: bytes | bytearray | memoryview) -> ImuSample:
         gyro_y_deci_dps=gy,
         gyro_z_deci_dps=gz,
     )
+
+
+def decode_imu_packets(payload: bytes | bytearray | memoryview) -> list[ImuSample]:
+    """Decode one or more packed 12-byte little-endian XIAO-IMU samples.
+
+    Accepts any non-empty payload whose byte length is a multiple of 12 bytes
+    (12 * N) so firmware batching multiple samples per BLE notification is
+    absorbed without dropping data.
+    """
+    view = memoryview(payload)
+    nbytes = len(view)
+    if nbytes == 0 or nbytes % IMU_PACKET_SIZE_BYTES != 0:
+        raise PacketDecodeError(
+            f"Expected a non-empty multiple of {IMU_PACKET_SIZE_BYTES}-byte IMU payload, "
+            f"received {nbytes} bytes"
+        )
+    return [
+        ImuSample(
+            accel_x_mg=ax,
+            accel_y_mg=ay,
+            accel_z_mg=az,
+            gyro_x_deci_dps=gx,
+            gyro_y_deci_dps=gy,
+            gyro_z_deci_dps=gz,
+        )
+        for ax, ay, az, gx, gy, gz in IMU_STRUCT.iter_unpack(view)
+    ]
 
 
 def encode_imu_packet(sample: ImuSample) -> bytes:
@@ -267,3 +307,104 @@ def decode_semg_payload(payload: bytes | bytearray | memoryview) -> list[SemgSam
         f"Expected {SEMG_BT11_FRAME_SIZE_BYTES}-byte BT-11 frame or "
         f"{SEMG_PACKET_SIZE_BYTES}-byte sEMG payload, received {len(view)} bytes"
     )
+
+
+class SemgBt11StreamReassembler:
+    """Rolling byte-stream reassembler for 98-byte BT-11(BLE) HEX frames.
+
+    Handles BLE ATT MTU fragmentation (e.g. 20-byte chunks) and coalesced
+    back-to-back frames by syncing on ``AA AA``, verifying ``Length == 0x5F``
+    and ``End == 0x55``, and reporting any discarded/corrupted byte runs.
+    """
+
+    def __init__(self, *, max_buffer_bytes: int = SEMG_BT11_FRAME_SIZE_BYTES * 8) -> None:
+        if max_buffer_bytes < SEMG_BT11_FRAME_SIZE_BYTES:
+            raise ValueError(
+                f"max_buffer_bytes must be >= {SEMG_BT11_FRAME_SIZE_BYTES}"
+            )
+        self._buf = bytearray()
+        self._max_buffer_bytes = max_buffer_bytes
+
+    @property
+    def pending_bytes(self) -> int:
+        return len(self._buf)
+
+    def feed(
+        self, chunk: bytes | bytearray | memoryview
+    ) -> tuple[list[SemgBt11Frame], list[tuple[str, bytes]]]:
+        """Append ``chunk`` and return ``(decoded_frames, bad_chunks)``."""
+        if chunk:
+            self._buf.extend(chunk)
+
+        frames: list[SemgBt11Frame] = []
+        bad: list[tuple[str, bytes]] = []
+
+        while len(self._buf) >= 2:
+            idx = self._buf.find(SEMG_BT11_HEADER)
+            if idx == -1:
+                # Preserve a single trailing 0xAA in case the AA AA header
+                # is split across two consecutive BLE notifications.
+                keep = 1 if self._buf[-1] == SEMG_BT11_HEADER[0] else 0
+                discard_len = len(self._buf) - keep
+                if discard_len > 0:
+                    bad.append(
+                        (
+                            "Discarded bytes without BT-11 header (AA AA)",
+                            bytes(self._buf[:discard_len]),
+                        )
+                    )
+                    del self._buf[:discard_len]
+                break
+
+            if idx > 0:
+                bad.append(
+                    (
+                        "Discarded leading bytes before BT-11 header (AA AA)",
+                        bytes(self._buf[:idx]),
+                    )
+                )
+                del self._buf[:idx]
+
+            if len(self._buf) < SEMG_BT11_FRAME_SIZE_BYTES:
+                break
+
+            candidate = bytes(self._buf[:SEMG_BT11_FRAME_SIZE_BYTES])
+            try:
+                frame = decode_semg_bt11_frame(candidate)
+            except PacketDecodeError as exc:
+                next_hdr = self._buf.find(SEMG_BT11_HEADER, 2)
+                if next_hdr != -1 and next_hdr <= SEMG_BT11_FRAME_SIZE_BYTES:
+                    bad.append((str(exc), bytes(self._buf[:next_hdr])))
+                    del self._buf[:next_hdr]
+                else:
+                    bad.append((str(exc), candidate))
+                    del self._buf[:SEMG_BT11_FRAME_SIZE_BYTES]
+                continue
+
+            frames.append(frame)
+            del self._buf[:SEMG_BT11_FRAME_SIZE_BYTES]
+
+        if len(self._buf) > self._max_buffer_bytes:
+            overflow = len(self._buf) - self._max_buffer_bytes
+            bad.append(
+                (
+                    "BT-11 reassembler buffer overflow",
+                    bytes(self._buf[:overflow]),
+                )
+            )
+            del self._buf[:overflow]
+
+        return frames, bad
+
+    def flush(self) -> list[tuple[str, bytes]]:
+        """Flush any trailing incomplete fragment at session end."""
+        if not self._buf:
+            return []
+        trailing = bytes(self._buf)
+        self._buf.clear()
+        return [
+            (
+                f"Incomplete trailing BT-11 fragment ({len(trailing)} bytes) at end of stream",
+                trailing,
+            )
+        ]

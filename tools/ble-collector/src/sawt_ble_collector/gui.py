@@ -10,6 +10,7 @@ recording (see inference.py).
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -32,7 +33,7 @@ from sawt_ble_collector.ble_client import (
     scan_devices,
 )
 from sawt_ble_collector.protocol import (
-    CONTRACT_VERSION,
+    BadPacketRecord,
     DEFAULT_IMU_CHAR_UUID,
     DEFAULT_SEMG_CHAR_UUID,
     DEFAULT_SEMG_SERVICE_UUID,
@@ -100,6 +101,157 @@ def _semg_bar_value(val: int) -> int:
     if 0 <= val <= 255:
         return min(2000, abs(val - 125) * 30)
     return min(2000, abs(val))
+
+
+def _compute_window_hz(window: deque[tuple[int, int]], now_ns: int) -> float:
+    """Compute samples/sec over a trailing 1-second monotonic_ns window."""
+    cutoff = now_ns - 1_000_000_000
+    while window and window[0][0] < cutoff:
+        window.popleft()
+    if not window:
+        return 0.0
+    return float(sum(count for _, count in window))
+
+
+class BadPacketsWindow:
+    """Live inspector window for malformed/discarded IMU and sEMG BLE packets."""
+
+    def __init__(self, app: SawtCollectorApp, initial_filter: str = "all") -> None:
+        self.app = app
+        self.win = tk.Toplevel(app.root)
+        self.win.title("Bad Packets Inspector (IMU & sEMG)")
+        self.win.minsize(780, 440)
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+
+        outer = ttk.Frame(self.win, padding=10)
+        outer.pack(fill=tk.BOTH, expand=True)
+
+        top = ttk.Frame(outer)
+        top.pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(top, text="Device filter:").pack(side=tk.LEFT)
+        self.filter_var = tk.StringVar(value=initial_filter)
+        for label, value in (("All", "all"), ("IMU", "imu"), ("sEMG", "semg")):
+            ttk.Radiobutton(
+                top,
+                text=label,
+                value=value,
+                variable=self.filter_var,
+                command=self.refresh,
+            ).pack(side=tk.LEFT, padx=(6, 4))
+
+        self.summary_var = tk.StringVar(value="0 bad packets shown")
+        ttk.Label(top, textvariable=self.summary_var).pack(side=tk.LEFT, padx=(16, 0))
+        ttk.Button(top, text="Clear", command=self._clear).pack(side=tk.RIGHT)
+
+        table_frame = ttk.Frame(outer)
+        table_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
+        cols = ("utc", "device", "length", "reason", "hex")
+        self.tree = ttk.Treeview(
+            table_frame, columns=cols, show="headings", height=12
+        )
+        for col, heading, width in (
+            ("utc", "UTC Time", 165),
+            ("device", "Device", 60),
+            ("length", "Bytes", 55),
+            ("reason", "Reason", 250),
+            ("hex", "Raw Hex Preview", 220),
+        ):
+            self.tree.heading(col, text=heading)
+            self.tree.column(col, width=width, anchor=tk.W)
+        scroll = ttk.Scrollbar(table_frame, orient=tk.VERTICAL, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree.bind("<<TreeviewSelect>>", self._on_select)
+
+        ttk.Label(outer, text="Selected packet full hex:").pack(anchor=tk.W)
+        self.detail_text = scrolledtext.ScrolledText(
+            outer, height=4, state=tk.DISABLED, wrap=tk.WORD
+        )
+        self.detail_text.pack(fill=tk.X, pady=(4, 0))
+
+        self._row_records: dict[str, BadPacketRecord] = {}
+        self.refresh()
+
+    def set_filter(self, device_filter: str) -> None:
+        self.filter_var.set(device_filter)
+        self.refresh()
+
+    def _matches_filter(self, record: BadPacketRecord) -> bool:
+        flt = self.filter_var.get()
+        return flt == "all" or record.device == flt
+
+    def _insert_record(self, record: BadPacketRecord) -> None:
+        hex_preview = (
+            record.raw_hex if len(record.raw_hex) <= 48 else record.raw_hex[:48] + " ..."
+        )
+        iid = self.tree.insert(
+            "",
+            tk.END,
+            values=(
+                record.host_receive_utc,
+                record.device.upper(),
+                record.length,
+                record.reason,
+                hex_preview,
+            ),
+        )
+        self._row_records[iid] = record
+
+    def refresh(self) -> None:
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        self._row_records.clear()
+        for record in self.app._bad_packets:
+            if self._matches_filter(record):
+                self._insert_record(record)
+        self.summary_var.set(
+            f"{len(self._row_records)} shown (buffer: {len(self.app._bad_packets)})"
+        )
+
+    def append_record(self, record: BadPacketRecord) -> None:
+        if not self.win.winfo_exists():
+            return
+        if self._matches_filter(record):
+            self._insert_record(record)
+            children = self.tree.get_children()
+            if len(children) > self.app._bad_packets.maxlen:  # type: ignore[operator]
+                oldest = children[0]
+                self.tree.delete(oldest)
+                self._row_records.pop(oldest, None)
+            if children:
+                self.tree.see(children[-1])
+        self.summary_var.set(
+            f"{len(self._row_records)} shown (buffer: {len(self.app._bad_packets)})"
+        )
+
+    def _on_select(self, _event: Any = None) -> None:
+        sel = self.tree.selection()
+        if not sel:
+            return
+        record = self._row_records.get(sel[0])
+        if record is None:
+            return
+        detail = (
+            f"[{record.host_receive_utc}] {record.device.upper()} ({record.length} bytes) — "
+            f"{record.reason}\n{record.raw_hex}"
+        )
+        self.detail_text.configure(state=tk.NORMAL)
+        self.detail_text.delete("1.0", tk.END)
+        self.detail_text.insert(tk.END, detail)
+        self.detail_text.configure(state=tk.DISABLED)
+
+    def _clear(self) -> None:
+        self.app._bad_packets.clear()
+        self.refresh()
+        self.detail_text.configure(state=tk.NORMAL)
+        self.detail_text.delete("1.0", tk.END)
+        self.detail_text.configure(state=tk.DISABLED)
+
+    def close(self) -> None:
+        self.app._bad_packets_window = None
+        if self.win.winfo_exists():
+            self.win.destroy()
 
 
 class PersonProfilesWindow:
@@ -327,6 +479,17 @@ class SawtCollectorApp:
         self._devices: list[DiscoveredDevice] = []
         self._semg_devices: list[DiscoveredDevice] = []
         self._profiles_window: PersonProfilesWindow | None = None
+        self._bad_packets_window: BadPacketsWindow | None = None
+        self._bad_packets: deque[BadPacketRecord] = deque(maxlen=1000)
+        self._telemetry_lock = threading.Lock()
+        self._pending_imu_sample: tuple[ImuSample, str] | None = None
+        self._pending_semg_frame: tuple[SemgBt11Frame, str] | None = None
+        self._pending_semg_sample: tuple[SemgSample, str] | None = None
+        self._imu_rate_window: deque[tuple[int, int]] = deque()
+        self._semg_rate_window: deque[tuple[int, int]] = deque()
+        self._live_imu_count = 0
+        self._live_semg_count = 0
+        self._telemetry_dirty = False
         self._inline_semg_bars: list[ttk.Progressbar] = []
         self._prompts: list[PromptSentence] = []
         self._last_session_dir: Path | None = None
@@ -365,6 +528,8 @@ class SawtCollectorApp:
         self.status_var = tk.StringVar(value="Idle")
         self.packets_var = tk.StringVar(value="0")
         self.malformed_var = tk.StringVar(value="0")
+        self.imu_rate_var = tk.StringVar(value="0.0 Hz")
+        self.imu_mtu_var = tk.StringVar(value="—")
         self.last_utc_var = tk.StringVar(value="—")
 
         self.accel_x_var = tk.StringVar(value="—")
@@ -376,6 +541,8 @@ class SawtCollectorApp:
 
         self.semg_packets_var = tk.StringVar(value="0")
         self.semg_malformed_var = tk.StringVar(value="0")
+        self.semg_rate_var = tk.StringVar(value="0.0 Hz")
+        self.semg_mtu_var = tk.StringVar(value="—")
         self.semg_last_utc_var = tk.StringVar(value="—")
         self.semg_timestamp_var = tk.StringVar(value="—")
         self.semg_accel_var = tk.StringVar(value="—")
@@ -592,7 +759,7 @@ class SawtCollectorApp:
         stats_row = ttk.Frame(live_frame)
         stats_row.pack(fill=tk.X, pady=(0, 6))
         ttk.Label(stats_row, text="Status:").pack(side=tk.LEFT)
-        ttk.Label(stats_row, textvariable=self.status_var, width=16).pack(
+        ttk.Label(stats_row, textvariable=self.status_var, width=14).pack(
             side=tk.LEFT, padx=(4, 8)
         )
         ttk.Label(stats_row, text="Packets:").pack(side=tk.LEFT)
@@ -601,11 +768,25 @@ class SawtCollectorApp:
         )
         ttk.Label(stats_row, text="Bad:").pack(side=tk.LEFT)
         ttk.Label(stats_row, textvariable=self.malformed_var, width=4).pack(
-            side=tk.LEFT, padx=(4, 0)
+            side=tk.LEFT, padx=(4, 4)
         )
+        ttk.Button(
+            stats_row,
+            text="View",
+            width=5,
+            command=lambda: self.open_bad_packets_window("imu"),
+        ).pack(side=tk.LEFT, padx=(0, 8))
 
         utc_row = ttk.Frame(live_frame)
         utc_row.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(utc_row, text="Rate:").pack(side=tk.LEFT)
+        ttk.Label(utc_row, textvariable=self.imu_rate_var, width=9).pack(
+            side=tk.LEFT, padx=(4, 8)
+        )
+        ttk.Label(utc_row, text="MTU:").pack(side=tk.LEFT)
+        ttk.Label(utc_row, textvariable=self.imu_mtu_var, width=5).pack(
+            side=tk.LEFT, padx=(4, 8)
+        )
         ttk.Label(utc_row, text="Last UTC:").pack(side=tk.LEFT)
         ttk.Label(utc_row, textvariable=self.last_utc_var).pack(
             side=tk.LEFT, padx=(4, 0)
@@ -652,10 +833,27 @@ class SawtCollectorApp:
         )
         ttk.Label(semg_stats, text="Bad:").pack(side=tk.LEFT)
         ttk.Label(semg_stats, textvariable=self.semg_malformed_var, width=4).pack(
+            side=tk.LEFT, padx=(4, 4)
+        )
+        ttk.Button(
+            semg_stats,
+            text="View",
+            width=5,
+            command=lambda: self.open_bad_packets_window("semg"),
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Label(semg_stats, text="Rate:").pack(side=tk.LEFT)
+        ttk.Label(semg_stats, textvariable=self.semg_rate_var, width=9).pack(
             side=tk.LEFT, padx=(4, 8)
         )
-        ttk.Label(semg_stats, text="Last UTC:").pack(side=tk.LEFT)
-        ttk.Label(semg_stats, textvariable=self.semg_last_utc_var).pack(
+        ttk.Label(semg_stats, text="MTU:").pack(side=tk.LEFT)
+        ttk.Label(semg_stats, textvariable=self.semg_mtu_var, width=5).pack(
+            side=tk.LEFT, padx=(4, 0)
+        )
+
+        semg_utc_row = ttk.Frame(semg_live_frame)
+        semg_utc_row.pack(fill=tk.X, pady=(0, 4))
+        ttk.Label(semg_utc_row, text="Last UTC:").pack(side=tk.LEFT)
+        ttk.Label(semg_utc_row, textvariable=self.semg_last_utc_var).pack(
             side=tk.LEFT, padx=(4, 0)
         )
 
@@ -1138,11 +1336,24 @@ class SawtCollectorApp:
         self._malformed_count = 0
         self._semg_packets_count = 0
         self._semg_malformed_count = 0
+        with self._telemetry_lock:
+            self._pending_imu_sample = None
+            self._pending_semg_frame = None
+            self._pending_semg_sample = None
+            self._imu_rate_window.clear()
+            self._semg_rate_window.clear()
+            self._live_imu_count = 0
+            self._live_semg_count = 0
+            self._telemetry_dirty = False
         self.packets_var.set("0")
         self.malformed_var.set("0")
+        self.imu_rate_var.set("0.0 Hz")
+        self.imu_mtu_var.set("—")
         self.last_utc_var.set("—")
         self.semg_packets_var.set("0")
         self.semg_malformed_var.set("0")
+        self.semg_rate_var.set("0.0 Hz")
+        self.semg_mtu_var.set("—")
         self.semg_last_utc_var.set("—")
         self.semg_timestamp_var.set("—")
         self.semg_accel_var.set("—")
@@ -1158,21 +1369,27 @@ class SawtCollectorApp:
         def _on_sample(sample: ImuSample, utc_ts: str, mono_ns: int) -> None:
             if live is not None:
                 live.feed_imu(sample, mono_ns)
-            self._ui_queue.put(UiMessage("sample", (sample, utc_ts)))
-
-        def _on_malformed(reason: str) -> None:
-            self._ui_queue.put(UiMessage("malformed", reason))
-
-        def _on_semg_sample(sample: SemgSample, utc_ts: str, _mono_ns: int) -> None:
-            self._ui_queue.put(UiMessage("semg_sample", (sample, utc_ts)))
+            with self._telemetry_lock:
+                self._live_imu_count += 1
+                self._imu_rate_window.append((mono_ns, 1))
+                self._pending_imu_sample = (sample, utc_ts)
+                self._telemetry_dirty = True
 
         def _on_semg_frame(frame: SemgBt11Frame, utc_ts: str, mono_ns: int) -> None:
             if live is not None:
                 live.feed_semg_frame(frame, mono_ns)
-            self._ui_queue.put(UiMessage("semg_frame", (frame, utc_ts)))
+            count = len(frame.samples)
+            with self._telemetry_lock:
+                self._live_semg_count += count
+                self._semg_rate_window.append((mono_ns, count))
+                self._pending_semg_frame = (frame, utc_ts)
+                self._telemetry_dirty = True
 
-        def _on_semg_malformed(reason: str) -> None:
-            self._ui_queue.put(UiMessage("semg_malformed", reason))
+        def _on_bad_packet(record: BadPacketRecord) -> None:
+            self._ui_queue.put(UiMessage("bad_packet", record))
+
+        def _on_mtu(device: str, mtu: int | None) -> None:
+            self._ui_queue.put(UiMessage("mtu", (device, mtu)))
 
         def _worker() -> None:
             loop = asyncio.new_event_loop()
@@ -1210,9 +1427,9 @@ class SawtCollectorApp:
                             quality_status="pending",
                             folder_structure=folder_structure,
                             on_sample=_on_sample,
-                            on_malformed=_on_malformed,
                             on_semg_frame=_on_semg_frame,
-                            on_semg_malformed=_on_semg_malformed,
+                            on_bad_packet=_on_bad_packet,
+                            on_mtu=_on_mtu,
                         )
                 return await collect_dual_session(
                     imu_device_query=device_query,
@@ -1227,9 +1444,9 @@ class SawtCollectorApp:
                     quality_status="pending",
                     folder_structure=folder_structure,
                     on_sample=_on_sample,
-                    on_malformed=_on_malformed,
                     on_semg_frame=_on_semg_frame,
-                    on_semg_malformed=_on_semg_malformed,
+                    on_bad_packet=_on_bad_packet,
+                    on_mtu=_on_mtu,
                 )
 
             try:
@@ -1346,6 +1563,38 @@ class SawtCollectorApp:
             self.semg_malformed_var.set(str(self._semg_malformed_count))
             self._append_log(f"WARNING: Dropped malformed sEMG packet: {msg.payload}")
 
+        elif msg.kind == "bad_packet":
+            record: BadPacketRecord = msg.payload
+            self._bad_packets.append(record)
+            if record.device == "imu":
+                self._malformed_count += 1
+                self.malformed_var.set(str(self._malformed_count))
+                count = self._malformed_count
+            else:
+                self._semg_malformed_count += 1
+                self.semg_malformed_var.set(str(self._semg_malformed_count))
+                count = self._semg_malformed_count
+            if count <= 20 or count % 50 == 0:
+                hex_preview = (
+                    record.raw_hex
+                    if len(record.raw_hex) <= 48
+                    else record.raw_hex[:48] + " ..."
+                )
+                self._append_log(
+                    f"WARNING: Bad {record.device.upper()} packet #{count} "
+                    f"({record.length} B): {record.reason} | hex={hex_preview}"
+                )
+            if self._bad_packets_window is not None:
+                self._bad_packets_window.append_record(record)
+
+        elif msg.kind == "mtu":
+            device, mtu = msg.payload
+            label = str(mtu) if mtu is not None else "n/a"
+            if device == "imu":
+                self.imu_mtu_var.set(label)
+            else:
+                self.semg_mtu_var.set(label)
+
         elif msg.kind == "record_done":
             summary: CollectionSummary = msg.payload
             live, demo_root = self._end_live_session()
@@ -1426,6 +1675,85 @@ class SawtCollectorApp:
         self._live_demo_dir = None
         return live, demo_root
 
+    def open_bad_packets_window(self, device_filter: str = "all") -> None:
+        """Open (or focus) the live Bad Packets inspector window."""
+        if (
+            self._bad_packets_window is not None
+            and self._bad_packets_window.win.winfo_exists()
+        ):
+            self._bad_packets_window.set_filter(device_filter)
+            self._bad_packets_window.win.lift()
+            return
+        self._bad_packets_window = BadPacketsWindow(self, initial_filter=device_filter)
+
+    def _flush_live_snapshots(self) -> None:
+        """Render coalesced IMU/sEMG snapshots and rolling 1 s Hz at ~20 Hz."""
+        now_ns = time.monotonic_ns()
+        with self._telemetry_lock:
+            dirty = self._telemetry_dirty
+            imu_item = self._pending_imu_sample
+            semg_frame_item = self._pending_semg_frame
+            semg_sample_item = self._pending_semg_sample
+            imu_count = self._live_imu_count
+            semg_count = self._live_semg_count
+            imu_hz = _compute_window_hz(self._imu_rate_window, now_ns)
+            semg_hz = _compute_window_hz(self._semg_rate_window, now_ns)
+            self._pending_imu_sample = None
+            self._pending_semg_frame = None
+            self._pending_semg_sample = None
+            self._telemetry_dirty = False
+
+        if self._is_recording or dirty:
+            self.imu_rate_var.set(f"{imu_hz:.1f} Hz")
+            self.semg_rate_var.set(f"{semg_hz:.1f} Hz")
+
+        if not dirty:
+            return
+
+        if imu_item is not None:
+            sample, utc_ts = imu_item
+            self._packets_count = imu_count
+            if self._is_recording:
+                self.status_var.set("Recording (Dual)")
+            self.packets_var.set(str(imu_count))
+            self.last_utc_var.set(utc_ts)
+            self.accel_x_var.set(f"{sample.accel_x_g:+.3f} g ({sample.accel_x_mg} mg)")
+            self.accel_y_var.set(f"{sample.accel_y_g:+.3f} g ({sample.accel_y_mg} mg)")
+            self.accel_z_var.set(f"{sample.accel_z_g:+.3f} g ({sample.accel_z_mg} mg)")
+            self.gyro_x_var.set(f"{sample.gyro_x_dps:+.1f} dps")
+            self.gyro_y_var.set(f"{sample.gyro_y_dps:+.1f} dps")
+            self.gyro_z_var.set(f"{sample.gyro_z_dps:+.1f} dps")
+
+        if semg_frame_item is not None:
+            frame, utc_ts = semg_frame_item
+            self._semg_packets_count = semg_count
+            if self._is_recording:
+                self.status_var.set("Recording (Dual)")
+            self.semg_packets_var.set(str(semg_count))
+            self.semg_last_utc_var.set(utc_ts)
+            self.semg_timestamp_var.set(f"{frame.timestamp_ms}")
+            self.semg_accel_var.set(", ".join(str(v) for v in frame.accel_xyz))
+            self.semg_gyro_var.set(", ".join(str(v) for v in frame.gyro_xyz))
+            self.semg_angles_var.set(", ".join(str(v) for v in frame.angles_pry))
+            self.semg_battery_var.set(f"{frame.battery_level}%")
+            if frame.samples:
+                last_sample = frame.samples[-1]
+                for idx, val in enumerate(last_sample.channels[:SEMG_CHANNEL_COUNT]):
+                    self.semg_channel_vars[idx].set(f"{val:d}")
+                    if idx < len(self._inline_semg_bars):
+                        self._inline_semg_bars[idx]["value"] = _semg_bar_value(val)
+        elif semg_sample_item is not None:
+            semg_sample, utc_ts = semg_sample_item
+            self._semg_packets_count = semg_count
+            if self._is_recording:
+                self.status_var.set("Recording (Dual)")
+            self.semg_packets_var.set(str(semg_count))
+            self.semg_last_utc_var.set(utc_ts)
+            for idx, val in enumerate(semg_sample.channels[:SEMG_CHANNEL_COUNT]):
+                self.semg_channel_vars[idx].set(f"{val:+d}")
+                if idx < len(self._inline_semg_bars):
+                    self._inline_semg_bars[idx]["value"] = _semg_bar_value(val)
+
     def _poll_queue(self) -> None:
         while True:
             try:
@@ -1433,6 +1761,7 @@ class SawtCollectorApp:
             except queue.Empty:
                 break
             self.handle_ui_message(msg)
+        self._flush_live_snapshots()
         self.root.after(50, self._poll_queue)
 
     def _on_close(self) -> None:

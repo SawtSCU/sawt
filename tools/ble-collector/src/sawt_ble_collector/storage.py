@@ -16,6 +16,7 @@ from typing import Literal, TextIO
 import uuid
 
 from sawt_ble_collector.protocol import (
+    BadPacketRecord,
     CONTRACT_VERSION,
     IMU_PACKET_SIZE_BYTES,
     ImuSample,
@@ -28,6 +29,7 @@ from sawt_ble_collector.protocol import (
 
 DATA_FILENAME = "imu_packets.csv"
 SEMG_DATA_FILENAME = "semg_packets.csv"
+BAD_PACKETS_FILENAME = "bad_packets.jsonl"
 METADATA_FILENAME = "metadata.json"
 INDEX_FILENAME = "index.csv"
 PERSONS_FILENAME = "persons.csv"
@@ -487,7 +489,9 @@ class SessionWriter:
         semg_device_name: str | None = None,
         semg_device_address: str | None = None,
         semg_firmware_version: str | None = None,
-        flush_every: int = 10,
+        mtu_size: int | None = None,
+        semg_mtu_size: int | None = None,
+        flush_every: int = 100,
     ) -> None:
         if quality_status not in ("pending", "valid", "discarded"):
             raise ValueError("quality_status must be 'pending', 'valid', or 'discarded'")
@@ -534,10 +538,14 @@ class SessionWriter:
         self.semg_device_name = semg_device_name
         self.semg_device_address = semg_device_address
         self.semg_firmware_version = semg_firmware_version
+        self.mtu_size = mtu_size
+        self.semg_mtu_size = semg_mtu_size
         self.semg_filename: str | None = None
         self.semg_csv_path: Path | None = None
         self._semg_csv_file: TextIO | None = None
         self._semg_writer = None
+        self.bad_packets_path: Path | None = None
+        self._bad_packets_file: TextIO | None = None
 
         self.packets_received = 0
         self.malformed_packets_dropped = 0
@@ -641,9 +649,35 @@ class SessionWriter:
         if self.semg_packets_received % self._flush_every == 0:
             self._semg_csv_file.flush()
 
-    def record_semg_malformed_packet(self) -> None:
-        """Increment the counter of malformed sEMG payloads rejected during collection."""
-        self.semg_malformed_packets_dropped += 1
+    def record_bad_packet(self, record: BadPacketRecord) -> None:
+        """Persist a bad/discarded packet record to bad_packets.jsonl and update counters."""
+        if self._closed:
+            raise RuntimeError("Cannot write to a closed SessionWriter")
+        if record.device == "imu":
+            self.malformed_packets_dropped += 1
+        else:
+            self.semg_malformed_packets_dropped += 1
+
+        if self._bad_packets_file is None:
+            self.bad_packets_path = self.session_dir / BAD_PACKETS_FILENAME
+            self._bad_packets_file = self.bad_packets_path.open(
+                "w", encoding="utf-8", newline="\n"
+            )
+        line = json.dumps(
+            {
+                "device": record.device,
+                "host_receive_utc": record.host_receive_utc,
+                "host_receive_monotonic_ns": record.host_receive_monotonic_ns,
+                "length": record.length,
+                "reason": record.reason,
+                "raw_hex": record.raw_hex,
+            },
+            ensure_ascii=False,
+        )
+        self._bad_packets_file.write(line + "\n")
+        total_bad = self.malformed_packets_dropped + self.semg_malformed_packets_dropped
+        if total_bad % 10 == 0 or total_bad == 1:
+            self._bad_packets_file.flush()
 
     def build_metadata(self) -> dict[str, object]:
         """Build the metadata dictionary written to metadata.json."""
@@ -705,8 +739,13 @@ class SessionWriter:
             "csv_columns": list(CSV_COLUMNS),
         }
 
+        if self.mtu_size is not None:
+            meta["mtu_size"] = self.mtu_size
+        if self.bad_packets_path is not None:
+            meta["bad_packets_file"] = self.bad_packets_path.name
+
         if self.enable_semg:
-            meta["semg"] = {
+            semg_meta: dict[str, object] = {
                 "contract_version": SEMG_CONTRACT_VERSION,
                 "contract_status": SEMG_CONTRACT_STATUS,
                 "service_uuid": self.semg_service_uuid,
@@ -727,6 +766,9 @@ class SessionWriter:
                 "data_file": self.semg_filename,
                 "csv_columns": list(SEMG_CSV_COLUMNS),
             }
+            if self.semg_mtu_size is not None:
+                semg_meta["mtu_size"] = self.semg_mtu_size
+            meta["semg"] = semg_meta
             meta["semg_file"] = self.semg_filename
             meta["semg_packets_received"] = self.semg_packets_received
 
@@ -740,10 +782,14 @@ class SessionWriter:
                 self._csv_file.flush()
                 if self._semg_csv_file is not None:
                     self._semg_csv_file.flush()
+                if self._bad_packets_file is not None:
+                    self._bad_packets_file.flush()
             finally:
                 self._csv_file.close()
                 if self._semg_csv_file is not None:
                     self._semg_csv_file.close()
+                if self._bad_packets_file is not None:
+                    self._bad_packets_file.close()
                 self._closed = True
 
             metadata = self.build_metadata()

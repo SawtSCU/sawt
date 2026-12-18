@@ -322,3 +322,68 @@ def test_gui_keep_and_discard_buttons_update_metadata_and_index(tmp_path: Path) 
         assert meta["quality_status"] == "valid"
     finally:
         root.destroy()
+
+
+def test_gui_bad_packets_viewer_mtu_and_coalesced_snapshots() -> None:
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"Tkinter display not available: {exc}")
+
+    root.withdraw()
+    try:
+        import time
+        from sawt_ble_collector.protocol import BadPacketRecord
+
+        app = SawtCollectorApp(root)
+        app.handle_ui_message(UiMessage("mtu", ("imu", 247)))
+        app.handle_ui_message(UiMessage("mtu", ("semg", 23)))
+        assert app.imu_mtu_var.get() == "247"
+        assert app.semg_mtu_var.get() == "23"
+
+        bad_imu = BadPacketRecord(
+            device="imu",
+            host_receive_utc="2026-12-18T10:00:00Z",
+            host_receive_monotonic_ns=1_000_000,
+            length=5,
+            reason="Expected a non-empty multiple of 12-byte IMU payload, received 5 bytes",
+            raw_hex="de ad be ef 00",
+        )
+        bad_semg = BadPacketRecord(
+            device="semg",
+            host_receive_utc="2026-12-18T10:00:01Z",
+            host_receive_monotonic_ns=2_000_000,
+            length=98,
+            reason="Invalid BT-11 sEMG length byte: expected 0x5f, got 0x5e",
+            raw_hex="aa aa 5e 00",
+        )
+        app.handle_ui_message(UiMessage("bad_packet", bad_imu))
+        app.handle_ui_message(UiMessage("bad_packet", bad_semg))
+        assert app.malformed_var.get() == "1"
+        assert app.semg_malformed_var.get() == "1"
+
+        app.open_bad_packets_window("all")
+        win = app._bad_packets_window
+        assert win is not None
+        assert len(win.tree.get_children()) == 2
+        win.set_filter("imu")
+        assert len(win.tree.get_children()) == 1
+        win.set_filter("semg")
+        assert len(win.tree.get_children()) == 1
+        win.close()
+
+        # Coalesced snapshot updates rate and latest sample
+        now_ns = time.monotonic_ns()
+        with app._telemetry_lock:
+            app._live_imu_count = 5
+            app._imu_rate_window.append((now_ns, 5))
+            app._pending_imu_sample = (
+                ImuSample(1000, 0, 0, 100, 0, 0),
+                "2026-12-18T10:00:02Z",
+            )
+            app._telemetry_dirty = True
+        app._flush_live_snapshots()
+        assert app.packets_var.get() == "5"
+        assert app.imu_rate_var.get() == "5.0 Hz"
+    finally:
+        root.destroy()
