@@ -1,16 +1,16 @@
-# Sawt PC BLE Data Collector (`XIAO-IMU` Prototype)
+# Sawt PC BLE Data Collector (`XIAO-IMU` + `SEMG PRO BT-11`)
 
-A minimal Python 3.10+ command-line tool using [Bleak](https://github.com/hbldh/bleak) to scan for the Sawt `XIAO-IMU` prototype armband, subscribe to 6-axis IMU BLE notifications, decode the 12-byte little-endian payload, and save each session to CSV and JSON metadata.
-
-> **Scope:** IMU-only prototype collector (`xiao-imu-proto-v0`). The sEMG BLE GATT contract is not yet specified under `contracts/ble/` and is intentionally not implemented or invented here.
+A Python 3.10+ **Tkinter desktop GUI application** using [Bleak](https://github.com/hbldh/bleak) to scan for and record simultaneously from the Sawt **`XIAO-IMU`** 6-axis IMU armband and the 8-channel **`SEMG PRO BT-11`** armband, with an in-process GATT simulator for testing without hardware and optional live sign recognition via `tools/esl-model`.
 
 ---
 
-## BLE Contract Implemented (`xiao-imu-proto-v0`)
+## BLE Contracts Implemented
 
-Matches the current Seeed XIAO nRF52840 Sense `ArduinoBLE` sketch:
+### 1. `XIAO-IMU` (`xiao-imu-proto-v0`)
 
-- **Advertised Name:** `XIAO-IMU` (scanner matches `XIAO-IMU` / `Sawt` prefixes or the service UUID)
+Matches the Seeed XIAO nRF52840 Sense `ArduinoBLE` sketch:
+
+- **Advertised Name:** `XIAO-IMU` (scanner prioritizes names starting with `XIAO-IMU` / `Sawt` or advertising the service UUID)
 - **Service UUID:** `19B10000-E8F2-537E-4F6C-D104768A1214`
 - **Characteristic UUID:** `19B10001-E8F2-537E-4F6C-D104768A1214` (`read`, `notify`)
 - **Payload (12 bytes, little-endian `<6h`):**
@@ -21,11 +21,31 @@ Matches the current Seeed XIAO nRF52840 Sense `ArduinoBLE` sketch:
   5. `gyro_y_deci_dps` (`int16`, 0.1 deg/s)
   6. `gyro_z_deci_dps` (`int16`, 0.1 deg/s)
 
+### 2. `SEMG PRO BT-11` (`semg-pro-bt11-v1`)
+
+Matches the BT-11(BLE) HEX protocol (98-byte frames):
+
+- **Advertised Name:** `BT-11(BLE)` (scanner prioritizes names containing `bt-11`, `semg`, `emg`, `armband`, or `sawt`, or advertising service `0xFFE0`)
+- **Service UUID:** `0000FFE0-0000-1000-8000-00805F9B34FB`
+- **Characteristic UUID:** `0000FFE2-0000-1000-8000-00805F9B34FB` (`write`, `notify`)
+- **Frame Layout (98 bytes):**
+  - `[0:2]`: Header `0xAA 0xAA`
+  - `[2]`: Length `0x5F` (95)
+  - `[3:7]`: `timestamp_ms` (big-endian `uint32`)
+  - `[7:10]`: `accel_xyz` (3 × `uint8`)
+  - `[10:13]`: `gyro_xyz` (3 × `uint8`)
+  - `[13:16]`: `angles_pry` (3 × `uint8`, pitch/roll/yaw)
+  - `[16:96]`: 10 sEMG sample groups × 8 channels (`uint8` `0..255`)
+  - `[96]`: `battery_level` (`uint8`, %)
+  - `[97]`: Footer `0x55`
+
 ---
 
-## Installation
+## Installation & Running the GUI
 
-Requires **Python 3.10+**.
+Requires **Python 3.10+** (with Tkinter, included in standard Windows/macOS Python installers; on Debian/Ubuntu install `python3-tk` if needed).
+
+### Windows (PowerShell)
 
 ```powershell
 cd tools/ble-collector
@@ -34,7 +54,7 @@ python -m venv .venv
 pip install -e ".[dev]"
 ```
 
-On macOS / Linux:
+### macOS / Linux
 
 ```bash
 cd tools/ble-collector
@@ -43,163 +63,116 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
----
+### Launch the Desktop GUI
 
-## Usage
+With the virtual environment activated, launch the GUI using any of:
 
-### 1. Scan for Devices
-
-```bash
-sawt-ble-collector scan
-```
-
-To show all nearby BLE devices (not just `XIAO-IMU` / `Sawt`):
-
-```bash
-sawt-ble-collector scan --all --timeout 8
-```
-
-### 2. Collect a Session
-
-Auto-select when a single `XIAO-IMU` / `Sawt` device is advertising, or select explicitly by advertised name or BLE address:
-
-```bash
-# Collect until Ctrl+C (cleanly stops notify, disconnects, flushes CSV, writes metadata.json)
-sawt-ble-collector collect --device XIAO-IMU --output-dir ./sessions
-
-# Dataset collection: organizes into ./sessions/<sentence_id>/<P01>/take-01_<UTC>_<id>/
-# with auto-incremented Take # and updates ./sessions/index.csv
-sawt-ble-collector collect --device XIAO-IMU --output-dir ./sessions --duration 10 --sentence-id esl-001 --sentence "السلام عليكم" --gloss SALAM_ALAYKUM --participant 1 --auto-take
-
-# Mark a take as discarded (without deleting files) or valid in metadata.json & index.csv
-sawt-ble-collector quality ./sessions/esl-001/P01/take-01_... --status discarded
-
-# Or specify an explicit sample name (saves to ./sessions/salam_take1/salam_take1_imu.csv)
-sawt-ble-collector collect --device XIAO-IMU --output-dir ./sessions --duration 10 --sample-name salam_take1
-
-# Attach or update a sentence label on an already-recorded session folder
-sawt-ble-collector label ./sessions/session_20261121T103053Z_f32bf306 --sentence-id esl-001 --sentence "السلام عليكم" --take 1
-```
-
-You can also invoke via `python -m sawt_ble_collector ...`.
-
-### 3. Launch the Desktop GUI
-
-A built-in Tkinter desktop interface (no extra dependencies) lets you scan, toggle `--simulate`, select a device, choose an output folder, start/stop recordings, and watch live IMU readings:
-
-```bash
-sawt-ble-collector gui
+```powershell
+sawt-ble-collector
 # or
 sawt-ble-collector-gui
+# or
+python -m sawt_ble_collector
 ```
 
-### 4. Verify Without Hardware (Built-In GATT Server Simulator)
+---
 
-Because Bleak is a BLE central library only (and Windows cannot loop back a local GATT peripheral to a central on the same adapter), the tool includes an in-process `XIAO-IMU` GATT server simulator matching the `ArduinoBLE` sketch:
+## How to Use the GUI
 
-```bash
-# Scan for both IMU and SEMG PRO devices (or use --semg for SEMG-first sorting)
-sawt-ble-collector scan
-sawt-ble-collector scan --semg
+### 1. BLE Devices (IMU + 8-Ch SEMG PRO Required)
 
-# Dual-sensor simulated recording (IMU + 8-channel SEMG PRO placeholder)
-sawt-ble-collector collect --simulate --dual --duration 3 --output-dir ./sessions --sentence-id esl-001 --participant 1 --auto-take
-```
+1. Power on both the `XIAO-IMU` board and the `SEMG PRO BT-11` armband (switch the BT-11 into HEX streaming mode if required by your firmware).
+2. Click **Scan Both** to discover nearby BLE peripherals. Matching devices are marked with `★` and pre-selected in **IMU Device** and **SEMG PRO Device**.
+3. **Testing without hardware:** Tick **Simulate (IMU + sEMG)** and click **Scan Both** (or go straight to **Start Recording**). The built-in in-process GATT simulator streams synthetic `XIAO-IMU` packets and 98-byte `BT-11(BLE)` frames and marks `"simulated": true` in `metadata.json`.
 
-Simulated sessions set `"simulated": true` in `metadata.json` so they are never confused with real hardware recordings.
+### 2. Session Recording & 2b. Dataset Prompts, Signer & Sentence Label
 
-### 5. Live Sign Recognition (optional)
+1. **Output Dir:** Choose where sessions are saved (defaults to `./sessions`, or click **Browse...**).
+2. **Folder Structure:** Choose between:
+   - `Sentence > Person > Takes` (default)
+   - `Person > Sentence > Takes`
+3. **Prompts (optional):** Click **Load Prompts...** to load a `.json` or `.csv` prompt list (see `sentences.example.json`) and step through sentences with **Prev** / **Next Sentence**.
+4. **Participant & Label:**
+   - Set **Person #** (e.g., `1` → `P01`) or click **Profiles...** to view/add participant profiles saved to `<output-dir>/persons.csv`.
+   - Set **Sentence ID**, **Gloss**, **Sentence Text**, and **Take #** (keep **Auto** checked to increment take numbers automatically).
+5. **Record & Review:**
+   - Click **Start Recording** to connect to both devices and begin writing CSVs.
+   - Click **Stop** to end the session, flush CSVs, write `metadata.json`, and update `index.csv`.
+   - Use **Keep (Valid)** or **Discard** to set `quality_status` (`valid` or `discarded`) in `metadata.json` and `index.csv` without deleting files.
 
-Section **4. Live Sign Recognition** of the GUI runs a sign model trained with `tools/esl-model` on the
-packets while you record, and shows each recognised sign with its confidence and a bar per sign.
+### 3 & 3b. Live IMU & 8-Ch sEMG Readout
 
-1. Install the model package into the same environment (once):
+- **3. Live IMU Readout:** Displays connection status, received/bad packet counts, last UTC timestamp, and live 6-axis `Accel` (`g` / `mg`) and `Gyro` (`dps`) values.
+- **3b. Live 8-Ch sEMG Readout (BT-11):** Displays sEMG sample count, bad frame count, last UTC timestamp, `Dev ms`, `Battery`, `Accel`, `Gyro`, `Angles`, and live `CH1`–`CH8` progress bars.
+
+### 4. Live Sign Recognition (Optional)
+
+Section **4. Live Sign Recognition (ESL model)** runs a trained `tools/esl-model` classifier on incoming packets while recording:
+
+1. Install the model package into the same virtual environment (once):
    ```powershell
    pip install -e ../esl-model
    ```
 2. Train a model (see `tools/esl-model/README.md`), which writes `models/esl_model.joblib`.
-3. In the GUI click **Load Model...** and pick that file, or start the GUI with the
-   `SAWT_ESL_MODEL` environment variable set to its path to load it on start.
-4. Leave **Recognise while recording** on and press **Start Recording**. Sign, then keep the hand still:
-   the result appears about **2.3 s after the hand stops** (the model waits that long because some signs
-   hold still mid-sign). While a sign is in progress the panel shows `…`. Results under 60% confidence
-   are shown in grey with a `?`.
-5. After **Stop**, the whole take is also classified once (as `sawt-esl predict` would) and logged.
+3. In the GUI, click **Load Model...** and select that file (or set the `SAWT_ESL_MODEL` environment variable before launching to load it automatically).
+4. Leave **Recognise while recording** checked and click **Start Recording**. Sign, then hold still: the prediction appears about **2.3 s after the hand stops** (showing `…` while in progress, and grey with `?` when confidence is below 60%).
+5. After **Stop**, the whole take is also classified once (matching `sawt-esl predict`) and logged in **5. Activity Log**.
 
-Tick **Live demo (don't save takes)** to try the model without adding to the dataset: the recording
-goes to a temporary folder that is deleted after Stop, and Keep / Discard stay off.
-
-Without `esl` installed the collector works as before; loading a model logs how to install it.
-Recognition runs in its own thread: the BLE callbacks only queue packets for it, so a slow model
-cannot drop packets. Code: `src/sawt_ble_collector/inference.py`.
+Tick **Live demo (don't save takes)** to try the model without saving to the dataset: the recording goes to a temporary directory that is deleted on **Stop**, and **Keep (Valid)** / **Discard** remain disabled.
 
 ---
 
 ## Output Files & Naming Convention
 
-By default (`--organize-by flat` with no custom name or label), each run creates `<output-dir>/session_<YYYYMMDDTHHMMSSZ>_<8-hex>/imu_packets.csv` + `metadata.json`.
+Recordings are organized under `<output-dir>` using the selected **Folder Structure**:
+- **`Sentence > Person > Takes`:** `<output-dir>/<sentence_id_or_unlabeled>/<P01_or_session>/take-<NN>_<UTC>_<8-hex>/`
+- **`Person > Sentence > Takes`:** `<output-dir>/<P01_or_session>/<sentence_id_or_unlabeled>/take-<NN>_<UTC>_<8-hex>/`
 
-For structured dataset collection, recordings are organized consistently under `<output-dir>`:
-- **Dataset hierarchy:** `<output-dir>/<sentence_id_or_unlabeled>/<P01_or_session>/take-<NN>_<UTC>_<8-hex>/<sentence_id>_<P01>_take-<NN>_imu.csv`, auto-incrementing `Take #` (`--auto-take`) and maintaining `<output-dir>/index.csv` with `quality_status` (`pending`, `valid`, or `discarded`).
-- **Sentence Prompt Lists (`sentences.example.json`):** Load a `.json` or `.csv` prompt list in the GUI (`Load Prompts...`) to step through target sentences with **Next Sentence**.
-- **Custom sample name (`--sample-name <name>`):** Overrides the folder/CSV name with `<sanitized_name>/<sanitized_name>_imu.csv` (automatically appending `_02`, `_03`, ... if the folder already exists so recordings are never overwritten).
+Each session folder contains:
+- `<stem>_imu.csv` (or `imu_packets.csv` when unlabeled):
+  - `host_receive_utc`, `host_receive_monotonic_ns`
+  - `accel_x_mg`, `accel_y_mg`, `accel_z_mg`, `gyro_x_deci_dps`, `gyro_y_deci_dps`, `gyro_z_deci_dps`
+  - `accel_x_g`, `accel_y_g`, `accel_z_g`, `gyro_x_dps`, `gyro_y_dps`, `gyro_z_dps`
+- `semg_packets.csv`:
+  - `host_receive_utc`, `host_receive_monotonic_ns`, `device_timestamp_ms`
+  - `ch1`–`ch8`, `accel_x`, `accel_y`, `accel_z`, `gyro_x`, `gyro_y`, `gyro_z`, `pitch`, `roll`, `yaw`
+- `metadata.json`: Contract versions, UUIDs, device names/addresses, firmware versions (if exposed via BLE DIS `0x2A26`), timestamps, packet/error counts, `quality_status`, `signing_label`, `simulated`, and column schemas.
 
-### `imu_packets.csv` (or `<sample_name>_imu.csv`)
-
-Columns:
-- `host_receive_utc`: ISO-8601 UTC timestamp recorded on the PC when the BLE notification arrived.
-- `host_receive_monotonic_ns`: Host `time.monotonic_ns()` value recorded on notification arrival.
-- `accel_x_mg`, `accel_y_mg`, `accel_z_mg`: Raw signed `int16` accelerometer values in `mg`.
-- `gyro_x_deci_dps`, `gyro_y_deci_dps`, `gyro_z_deci_dps`: Raw signed `int16` gyroscope values in `0.1 deg/s`.
-- `accel_x_g`, `accel_y_g`, `accel_z_g`: Converted acceleration in `g` (`raw / 1000.0`).
-- `gyro_x_dps`, `gyro_y_dps`, `gyro_z_dps`: Converted angular velocity in `deg/s` (`raw / 10.0`).
-
-### `metadata.json`
-
-Records:
-- `contract_version` (`"xiao-imu-proto-v0"`)
-- `modality` (`"imu_only"`), `modality_note`, and `timing_note`
-- `service_uuid` and `characteristic_uuid`
-- `device` (`name` and `address`, when available)
-- `firmware_version` (read from standard BLE DIS `0x2A26` **only** if exposed by the device; otherwise `null`)
-- `session_start_utc`, `session_end_utc`
-- `packets_received`, `malformed_packets_dropped`
-- `simulated` (`true` or `false`)
-
-**Privacy:** This collector does not prompt for, collect, or store participant names or other direct personal identifiers.
+At `<output-dir>` root:
+- `index.csv`: Master index of recorded takes, file paths, labels, packet counts, and `quality_status` (`pending`, `valid`, or `discarded`).
+- `persons.csv`: Optional participant profile registry managed via **Profiles...** (`participant_code`, `name`, `gender`, `height_cm`, `size_category`, `age`, timestamps). Session folders and `index.csv` reference participants only by their anonymous `P01` code.
 
 ---
 
 ## Running Tests
 
-```bash
+```powershell
 pytest -v
 ```
 
-Tests cover pure-Python 12-byte decoding, signed `int16` boundary values, malformed packet lengths, unit conversions, session CSV/metadata output, and end-to-end collection against the in-process `XIAO-IMU` GATT server simulator (including malformed packet rejection).
+Tests cover 12-byte IMU and 98-byte BT-11 sEMG packet decoding, unit conversions, prompt loading, session CSV/metadata/index/profile storage, GUI message handling, and end-to-end dual-sensor collection against the in-process GATT simulators.
 
-`tests/test_inference.py` covers live sign recognition (adapters from BLE packets, a synthetic stream through a small trained model, the GUI panel, and a simulated live-demo recording). It is skipped when `esl` (`tools/esl-model`) is not installed.
+`tests/test_inference.py` covers live sign recognition and is automatically skipped when `esl` (`tools/esl-model`) is not installed.
 
 ---
 
 ## Limitations
 
-1. **No device timestamp or sequence number:** Current firmware packets contain only the 12 bytes of IMU readings. Timestamps in `imu_packets.csv` are **host-side BLE receive times**, not sensor sample times. Exact sample timing and BLE packet loss cannot be determined from these recordings.
-2. **Best-effort ~10 Hz cadence:** The current sketch uses `delay(100)` (~100 ms), so actual inter-packet arrival intervals will jitter due to firmware loop overhead and OS BLE scheduling.
-3. **IMU-only:** The sEMG BLE contract is not defined yet; no EMG channels are collected.
-4. **Firmware version:** The current sketch does not expose the standard BLE Device Information Service (`0x180A` / `0x2A26`), so `firmware_version` is recorded as `null`.
+1. **No XIAO-IMU device timestamp or sequence number:** `XIAO-IMU` packets contain only the 12 bytes of IMU readings, so timestamps in `imu_packets.csv` are **host-side BLE receive times**. (`SEMG PRO BT-11` frames include `device_timestamp_ms` in addition to host receive times.)
+2. **Best-effort ~10 Hz IMU cadence:** The current XIAO sketch uses `delay(100)`, so inter-packet arrival intervals jitter due to firmware loop overhead and OS BLE scheduling.
+3. **XIAO-IMU firmware version:** The current XIAO sketch does not expose the standard BLE Device Information Service (`0x180A` / `0x2A26`), so `firmware_version` is recorded as `null`.
 
 ---
 
 ## Troubleshooting
 
-- **No devices found during `scan`:**
-  - Confirm Bluetooth is enabled on the PC and the XIAO board is powered and advertising (`Advertising as XIAO-IMU` on serial monitor).
-  - BLE peripherals typically accept only one central connection at a time—make sure the board is not already connected to a phone or another BLE app (e.g. nRF Connect).
-  - Run `sawt-ble-collector scan --all` to check whether the device appears under a different name or address.
+- **No devices found after clicking `Scan Both`:**
+  - Confirm Bluetooth is enabled on the PC and both devices are powered on and advertising.
+  - BLE peripherals typically accept only one central connection at a time—disconnect any phone or BLE utility (e.g. nRF Connect).
+  - Check the **IMU Device** and **SEMG PRO Device** dropdowns after scanning; all discovered BLE devices are listed even if they do not match the `★` prefix/UUID filter.
 - **Configured service or characteristic not found:**
-  - Verify the firmware is flashed with UUIDs `19B10000-E8F2-537E-4F6C-D104768A1214` / `19B10001-E8F2-537E-4F6C-D104768A1214`, or override them with `--service-uuid` and `--char-uuid`.
-- **`Dropping malformed BLE packet` warnings:**
-  - The collector strictly requires 12-byte notifications. Malformed packets are logged with a warning, counted in `malformed_packets_dropped`, and skipped while collection continues.
+  - Verify the XIAO firmware uses UUIDs `19B10000-E8F2-537E-4F6C-D104768A1214` / `19B10001-E8F2-537E-4F6C-D104768A1214` and the BT-11 device exposes `0xFFE0` / `0xFFE2`.
+- **Malformed packet warnings in the Activity Log:**
+  - The collector strictly requires 12-byte IMU notifications and valid 98-byte `0xAA 0xAA ... 0x55` BT-11 frames. Malformed payloads are logged, counted under `Bad:`, recorded in `malformed_packets_dropped`, and skipped while collection continues.
 - **Windows Bluetooth permissions / stuck connections:**
-  - If Windows fails to reconnect after an abrupt disconnect, toggle Bluetooth off/on or power-cycle the XIAO board so Windows clears its GATT cache.
+  - If Windows fails to reconnect after an abrupt disconnect, toggle Bluetooth off/on or power-cycle the sensors so Windows clears its GATT cache.

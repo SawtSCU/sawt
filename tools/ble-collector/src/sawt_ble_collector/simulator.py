@@ -60,9 +60,6 @@ class SimulatedServiceCollection:
 
     _services: list[SimulatedGattService] = field(default_factory=list)
 
-    def __iter__(self):
-        return iter(self._services)
-
     def get_service(self, uuid: str) -> SimulatedGattService | None:
         target = uuid.lower()
         for service in self._services:

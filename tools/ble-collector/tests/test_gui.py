@@ -385,5 +385,14 @@ def test_gui_bad_packets_viewer_mtu_and_coalesced_snapshots() -> None:
         app._flush_live_snapshots()
         assert app.packets_var.get() == "5"
         assert app.imu_rate_var.get() == "5.0 Hz"
+
+        # Collection activity log records MTU & clear button works
+        assert not hasattr(app, "load_model_btn")
+        assert not hasattr(app, "sign_var")
+        log_contents = app.log_text.get("1.0", tk.END)
+        assert "IMU connected (MTU=247)." in log_contents
+        assert "SEMG connected (MTU=23)." in log_contents
+        app._clear_log()
+        assert app.log_text.get("1.0", tk.END).strip() == ""
     finally:
         root.destroy()

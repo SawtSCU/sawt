@@ -117,10 +117,6 @@ class LiveInference:
             self._pending.append(("semg", host_monotonic_ns, (frame.timestamp_ms, samples, armband)))
 
     # ---- worker --------------------------------------------------------------------------------
-    @property
-    def running(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
-
     def start(self) -> None:
         """Start a fresh stream (clears anything buffered from a previous recording)."""
         self.stop()

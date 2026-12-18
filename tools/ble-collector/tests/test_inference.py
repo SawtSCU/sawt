@@ -9,12 +9,12 @@ from __future__ import annotations
 from pathlib import Path
 import tkinter as tk
 
-import numpy as np
 import pytest
 
 pytest.importorskip("esl.live", reason="ESL model package not installed (pip install -e ../esl-model)")
 
 import joblib  # noqa: E402  (installed with esl)
+import numpy as np  # noqa: E402
 from esl.config import Config  # noqa: E402
 from esl.data import take_from_streams  # noqa: E402
 from esl.live import GesturePrediction, GestureStarted  # noqa: E402
