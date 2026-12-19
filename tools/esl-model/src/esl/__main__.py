@@ -1,4 +1,4 @@
-"""Command line: python -m esl {split,evaluate,train,test,predict,inspect} ...  (run from the pipeline folder)
+"""Command line: python -m esl {split,evaluate,train,test,predict,live-replay,inspect,export-mobile,golden} ...  (run from the pipeline folder)
 
 Order: split (once) -> evaluate (choose a model, training takes only) -> train -> test (held-out takes)."""
 from __future__ import annotations
@@ -230,6 +230,25 @@ def cmd_inspect(a):
     print(f"segmentation plot ({n} takes, green = detected gesture, red = fallback) -> {os.path.abspath(a.out)}")
 
 
+def cmd_export_mobile(a):
+    from .live import load_bundle
+    from .mobile import export_mobile, model_version
+
+    model, cfg, _ = load_bundle(a.model)
+    data = export_mobile(model, cfg, model_version(a.model, cfg))
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    with open(a.out, "w", encoding="utf-8") as f:
+        json.dump(data, f, separators=(",", ":"))
+    print(f"exported {data['modelVersion']} ({len(data['featureNames'])} features, classes={data['classes']}) -> {a.out}")
+
+
+def cmd_golden(a):
+    from .mobile import write_golden
+
+    for path in write_golden(a.out):
+        print(f"wrote {path}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="esl", description=__doc__)
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -291,6 +310,15 @@ def main(argv=None):
     common(p)
     p.add_argument("--out", default="reports/segmentation.png")
     p.set_defaults(fn=cmd_inspect)
+
+    p = sub.add_parser("export-mobile", help="export a logreg bundle as JSON for the Android app")
+    p.add_argument("--model", default="models/esl_model.joblib")
+    p.add_argument("--out", default="models/esl_model.mobile.json")
+    p.set_defaults(fn=cmd_export_mobile)
+
+    p = sub.add_parser("golden", help="write esl-prep-v1 golden vectors for the Android port")
+    p.add_argument("--out", default="../../contracts/golden/esl-prep-v1")
+    p.set_defaults(fn=cmd_golden)
 
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO if a.verbose else logging.WARNING, format="%(levelname)s %(message)s")

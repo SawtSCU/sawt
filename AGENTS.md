@@ -49,8 +49,7 @@ All commit messages must strictly adhere to the [Conventional Commits specificat
 
 - **Documentation Root**: Requirements, architecture specifications, and roadmap progress live under `docs/`. Shared API and event contracts live under `contracts/` (`contracts/openapi.yml`, `contracts/events/`). Keep API contracts there rather than duplicating them in `docs/`, and keep `contracts/openapi.yml` in sync when adding or modifying HTTP endpoints.
 - **Backend Docs Structure (`docs/backend/`)**: Keep each file strictly within its single responsibility to avoid duplication:
-  - `docs/backend/backend-roadmap.md`: Master 6-phase overview and phase-level architectural defense rationale.
-  - `docs/backend/tasks.md`: Cross-team task tracker (Mobile, DevOps, and links to per-phase backend checklists).
+  - `docs/backend/backend-roadmap.md`: Master 4-phase overview and phase-level architectural defense rationale.
   - `docs/backend/v<N>/`: Per-phase documentation (`design.md` for package layout, endpoint index, phase-delta ERD, and index specs; `decisions-and-flows.md` for numbered engineering decisions, rejected alternatives, trade-offs, and Mermaid sequence/state diagrams; `checklist.md` for implementation and verification status).
 - **Diagrams as Code**: Architecture, flows, and ER diagrams must be maintained as code/vector assets (Mermaid, Excalidraw, draw.io) rather than bitmap screenshots.
 - **Self-Documenting Code**: Whoever builds a feature must document it:
@@ -68,9 +67,9 @@ All commit messages must strictly adhere to the [Conventional Commits specificat
 
 Sawt is a monorepo with active backend/infrastructure development and scaffolded client/worker modules:
 
-- `apps/android`: Android mobile application (Gradle module scaffolded).
+- `apps/android`: Android mobile application: on-phone `esl-prep-v1` preprocessing, on-device sign model and online translation client ([docs/android/translation.md](./docs/android/translation.md)).
 - `apps/api`: Spring Boot backend API (Java 21, Gradle).
-- `apps/model-worker`: Python model-serving worker (placeholder).
+- `apps/model-worker`: Python model-serving worker (FastAPI, uv): sign translation and TTS over HTTP + SSE.
 - `contracts/`: Shared API contracts (`openapi.yml`) and event schemas (`events/`).
 - `docs/`: Requirements, architecture, roadmaps, diagrams, and checklists.
 - `firmware/`: Wearable-device firmware work.
@@ -84,12 +83,12 @@ Sawt is a monorepo with active backend/infrastructure development and scaffolded
 The Spring Boot API (`apps/api`) strictly adheres to **Vertical Slice Architecture** (feature/slice-based packaging) instead of traditional horizontal layered packaging:
 
 - **No Global Layer Dumps**: Never create root-level technical buckets like `com.sawt.controllers`, `com.sawt.services`, `com.sawt.repositories`, or `com.sawt.models`.
-- **Feature Slices (`com.sawt.<slice>`)**: Every business domain/capability lives in its own self-contained package cutting across all technical concerns (HTTP/gRPC endpoints, service/command handlers, JPA entities, Spring Data repositories, DTOs, and validation):
+- **Feature Slices (`com.sawt.<slice>`)**: Every business domain/capability lives in its own self-contained package cutting across all technical concerns (HTTP and SSE streaming endpoints, service/command handlers, JPA entities, Spring Data repositories, DTOs, and validation):
   - `com.sawt.auth`: Authentication, token issuance/rotation, password management, email verification.
   - `com.sawt.user`: User profiles, device registration, onboarding progression, and account state.
   - `com.sawt.sync`: Local-first sync engine, tombstones, and conflict resolution (Phase 2).
   - `com.sawt.account`: Staged account erasure (Phase 2).
-  - `com.sawt.translation`: Streaming translation gRPC gateway, session management, and metrics (Phase 3).
+  - `com.sawt.translation`: Translation gateway (`POST /api/v1/translations` with an SSE reply), per-user concurrency limit, and anonymized latency metrics (Phase 3).
   - `com.sawt.speech`: Speech-to-Text, Text-to-Speech, and model manifest endpoints (Phase 4).
 - **Shared Infrastructure (`com.sawt.common`)**: Reserved strictly for cross-cutting technical concerns and shared kernels:
   - `com.sawt.common.security`: Spring Security configuration, JWT issuance/validation, Argon2id password encoding, Bucket4j rate limiting, request ID filter, token hashing.

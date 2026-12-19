@@ -27,11 +27,11 @@ This document is the engineering rationale and Graduation Project (GP) defense r
 
 ### 1.1 What It Is
 
-Traditional backend applications use **Horizontal Layered (N-Tier) Architecture**, grouping code by technical role (`controllers/`, `services/`, `repositories/`, `models/`). **Vertical Slice Architecture** instead organizes code around **business capabilities (features/domains)**—such as `auth`, `user`, `sync`, or `translation`. Each slice is a self-contained package (`com.sawt.<slice>`) that owns its HTTP/gRPC endpoints, service logic, DTOs, validation rules, JPA entities, and package-private repositories from top to bottom.
+Traditional backend applications use **Horizontal Layered (N-Tier) Architecture**, grouping code by technical role (`controllers/`, `services/`, `repositories/`, `models/`). **Vertical Slice Architecture** instead organizes code around **business capabilities (features/domains)**—such as `auth`, `user`, `sync`, or `translation`. Each slice is a self-contained package (`com.sawt.<slice>`) that owns its HTTP and streaming endpoints, service logic, DTOs, validation rules, JPA entities, and package-private repositories from top to bottom.
 
 ### 1.2 Problem & Context in Sawt
 
-Sawt's backend evolves across four distinct phases (Auth/Onboarding, Offline Sync & Account Erasure, Real-Time gRPC Sign Translation, and Speech/Model Delivery). In a horizontal layered structure, adding a new phase touches every global folder and encourages services to reach directly into unrelated database tables, creating a tightly coupled monolith.
+Sawt's backend evolves across four distinct phases (Auth/Onboarding, Offline Sync & Account Erasure, Real-Time Streaming Sign Translation, and Speech/Model Delivery). In a horizontal layered structure, adding a new phase touches every global folder and encourages services to reach directly into unrelated database tables, creating a tightly coupled monolith.
 
 ### 1.3 Our Decision & Handling Techniques
 
@@ -285,7 +285,7 @@ sequenceDiagram
 
 ### 5.4 Alternatives Considered & Why Rejected
 
-- **Server-Side Opaque Session ID on Every Request:** Requires a PostgreSQL or Redis lookup on every single HTTP request and gRPC translation stream frame. Rejected to keep hot-path API & streaming authentication stateless.
+- **Server-Side Opaque Session ID on Every Request:** Requires a PostgreSQL or Redis lookup on every single HTTP request, including every translation request. Rejected to keep hot-path API & streaming authentication stateless.
 - **Refresh Grace Window (e.g., allowing a rotated token to work for 10 seconds):** Often used for flaky web clients, but creates a 10-second window where an attacker and victim can both use a stolen token without triggering theft detection. Rejected in V1; instead, the Android OkHttp authenticator serializes refresh calls with a mutex so concurrent mobile requests never send duplicate refresh calls.
 
 ### 5.5 Trade-offs & Defense Q&A

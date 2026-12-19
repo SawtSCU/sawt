@@ -1,0 +1,14 @@
+# Context is the repo root; send only what the worker image needs.
+*
+!tools/esl-model/
+!apps/model-worker/
+!contracts/esl/
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/*.joblib
+tools/esl-model/sessions
+tools/esl-model/models
+tools/esl-model/reports
+tools/esl-model/splits
