@@ -55,15 +55,14 @@ class UserControllerIntegrationTest {
     }
 
     @Test
-    @DisplayName("GET /api/v1/me returns user profile and initial CONNECTION setup step")
+    @DisplayName("GET /api/v1/me returns user profile")
     void getMeReturnsProfile() throws Exception {
         mockMvc.perform(get("/api/v1/me")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.id").value(userId.toString()))
                 .andExpect(jsonPath("$.data.firstName").value("Omar"))
-                .andExpect(jsonPath("$.data.lastName").value("Ahmed"))
-                .andExpect(jsonPath("$.data.setupStatus").value("CONNECTION"));
+                .andExpect(jsonPath("$.data.lastName").value("Ahmed"));
     }
 
     @Test
@@ -100,85 +99,5 @@ class UserControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.arabicAudioLanguage").value("ar-EG"))
                 .andExpect(jsonPath("$.data.signLanguageDialect").value("egyptian"))
                 .andExpect(jsonPath("$.data.interfaceLanguage").value("ar"));
-    }
-
-    @Test
-    @DisplayName("State machine strictly enforces 4-step sequential setup and rejects skipping")
-    void stateMachineEnforcesSequentialOrder() throws Exception {
-        // Attempting to skip ahead from CONNECTION directly to EMERGENCY_SETUP -> 400 INVALID_SETUP_STEP
-        mockMvc.perform(patch("/api/v1/users/me/setup-status")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "step": "EMERGENCY_SETUP"
-                                }
-                                """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("INVALID_SETUP_STEP"));
-
-        // Step 1: Complete CONNECTION -> currentStep advances to CALIBRATION
-        mockMvc.perform(patch("/api/v1/users/me/setup-status")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "step": "CONNECTION"
-                                }
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.currentStep").value("CALIBRATION"))
-                .andExpect(jsonPath("$.data.connectionCompletedAt").isNotEmpty());
-
-        // Step 2: Complete CALIBRATION -> currentStep advances to EMERGENCY_SETUP
-        mockMvc.perform(patch("/api/v1/users/me/setup-status")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "step": "CALIBRATION"
-                                }
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.currentStep").value("EMERGENCY_SETUP"))
-                .andExpect(jsonPath("$.data.calibrationCompletedAt").isNotEmpty());
-
-        // Re-executing an earlier step (CONNECTION) is idempotent -> remains at EMERGENCY_SETUP
-        mockMvc.perform(patch("/api/v1/users/me/setup-status")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "step": "CONNECTION"
-                                }
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.currentStep").value("EMERGENCY_SETUP"));
-
-        // Step 3: Complete EMERGENCY_SETUP -> currentStep advances to PHONE_COMPATIBILITY
-        mockMvc.perform(patch("/api/v1/users/me/setup-status")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "step": "EMERGENCY_SETUP"
-                                }
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.currentStep").value("PHONE_COMPATIBILITY"))
-                .andExpect(jsonPath("$.data.emergencySetupCompletedAt").isNotEmpty());
-
-        // Step 4: Complete PHONE_COMPATIBILITY -> currentStep advances to COMPLETED
-        mockMvc.perform(patch("/api/v1/users/me/setup-status")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "step": "PHONE_COMPATIBILITY"
-                                }
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.currentStep").value("COMPLETED"))
-                .andExpect(jsonPath("$.data.phoneCompatibilityCompletedAt").isNotEmpty());
     }
 }

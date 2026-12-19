@@ -195,17 +195,14 @@ apps/api/src/main/java/com/sawt/
 │   ├── OneTimeTokenRepository.java     # Spring Data JPA Repository
 │   └── dto/                            # Request/Response records (SignupRequest, LoginResponse, etc.)
 │
-├── user/                               # Phase 1: User Profile & Onboarding slice
-│   ├── UserController.java             # REST endpoints (/api/v1/users/me/*)
-│   ├── UserService.java                # User retrieval and profile management
-│   ├── OnboardingService.java          # 4-step setup progression enforcement
+├── user/                               # Phase 1: User Profile slice
+│   ├── UserController.java             # REST endpoints (/api/v1/me, /api/v1/users/me/*)
+│   ├── UserService.java                # User retrieval, profile management & device registration
 │   ├── User.java                       # Root User entity
-│   ├── UserProfile.java                # Profile entity (name, preferred language, role)
-│   ├── SetupProgress.java              # Onboarding progress state entity
+│   ├── UserProfile.java                # Profile entity (name, preferred language)
 │   ├── Device.java                     # Registered mobile/paired devices entity
 │   ├── UserRepository.java             # Spring Data JPA Repository
-│   ├── SetupProgressRepository.java    # Spring Data JPA Repository
-│   └── dto/                            # OnboardingProfileRequest, SetupStatusRequest, etc.
+│   └── dto/                            # UpdateProfileRequest, UpdateOnboardingProfileRequest, etc.
 │
 ├── sync/                               # Phase 2: Local-First Sync slice (PowerSync upload connector)
 │   ├── SyncController.java             # POST /api/v1/sync/upload connector endpoint

@@ -9,7 +9,7 @@ Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design &
   - [x] Define token lifetimes (access token 15 min / 900 s, refresh token 30 days / 2592000 s).
   - [x] Configure email verification and password-reset tokens to expire after 10 minutes, with the duration set through an environment variable.
   - [x] Require email verification before password-signup users can log in or receive login tokens.
-  - [x] Define the onboarding state machine and enforce this order: Connection → Calibration → Emergency Setup → Phone Compatibility.
+  - [x] Delegate the 4 hardware setup steps (`CONNECTION` → `CALIBRATION` → `EMERGENCY_SETUP` → `PHONE_COMPATIBILITY`) to the Android client; keep account-level language preferences on the backend.
   - [x] Use Argon2id only for password hashing (no bcrypt fallback).
   - [x] Send verification and password-reset links by email; dev mail capture via Mailpit; production provider pluggable behind interface.
   - [x] Mark Google sign-in as deferred (post-V1); retain schema fields in migration.
@@ -17,8 +17,8 @@ Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design &
   - [x] Store onboarding language preferences separately for Arabic audio, sign-language dialect, and interface language.
   - [x] Include `POST /api/v1/auth/resend-verification` and `PATCH /api/v1/me` in scope and contract.
 
-- [x] **Design and migrate the nine Phase 1 tables**
-  - [x] Define `users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, `audit_log`, `event_outbox`, and `processed_email_events`.
+- [x] **Design and migrate the eight Phase 1 tables**
+  - [x] Define `users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `audit_log`, `event_outbox`, and `processed_email_events` (`setup_progress` removed and delegated to mobile).
   - [x] Add IDs, timestamps, uniqueness constraints, indexes, token expiry and revocation fields, and foreign keys.
   - [x] Use migrations as the schema source of truth.
 
@@ -67,12 +67,12 @@ Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design &
   - [x] Ensure forgot-password responses do not reveal whether an account exists.
   - [ ] Notify users about important account changes _(per `decisions-and-flows.md` §3.4; `NotificationType` currently only covers `EMAIL_VERIFICATION` and `PASSWORD_RESET`, not post-change alerts such as password reset completed or password/email changes)_.
 
-- [x] **Implement the user & onboarding vertical slice (`com.sawt.user`)**
-  - [x] Implement `User`, `UserProfile`, `SetupProgress`, and `Device` JPA entities and repositories in `com.sawt.user`.
-  - [x] Implement `UserService` and `OnboardingService` enforcing the 4-step setup progression.
-  - [x] Add `UserController` exposing `PATCH /api/v1/me`, `PATCH /api/v1/users/me/onboarding-profile`, and `PATCH /api/v1/users/me/setup-status`.
+- [x] **Implement the user & profile vertical slice (`com.sawt.user`)**
+  - [x] Implement `User`, `UserProfile`, and `Device` JPA entities and repositories in `com.sawt.user`.
+  - [x] Implement `UserService` for user provisioning, profile management, and device registration.
+  - [x] Add `UserController` exposing `GET /api/v1/me`, `PATCH /api/v1/me`, and `PATCH /api/v1/users/me/onboarding-profile`.
   - [x] Require authentication, deriving the user from the JWT.
-  - [x] Validate profile data and reject skipped or out-of-order setup steps.
+  - [x] Validate profile data (`PATCH /api/v1/me`, `PATCH /api/v1/users/me/onboarding-profile`).
 
 - [x] **Verify the Phase 1 exit criteria**
   - [x] Cover registration and login.
@@ -91,7 +91,7 @@ Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design &
 
 - **Controller Return Style**: Controllers return DTO records directly (`@ResponseStatus` where non-200) without redundant `ResponseEntity` wrappers.
 - **JPA Auditing**: Entity timestamps (`created_at`, `updated_at`) are managed declaratively via Spring Data JPA Auditing (`@CreatedDate`, `@LastModifiedDate`, `@EntityListeners(AuditingEntityListener.class)`).
-- **Onboarding State Machine**: Enforced via the `SetupStep` enum state machine (`next()` and `canComplete()`), combined with `GET /api/v1/me` for profile and setup progress retrieval.
+- **Hardware Setup Delegated to Mobile**: Device- and session-local setup steps (`CONNECTION`, `CALIBRATION`, `EMERGENCY_SETUP`, `PHONE_COMPATIBILITY`) are enforced by the Android client rather than tracked in PostgreSQL (`setup_progress` removed, `V7`–`V15` renumbered to `V6`–`V14`).
 - **Rate Limiting & Audit Logging**: In-memory Bucket4j token-bucket rate limiting (`RateLimitFilter` using `ConcurrentHashMap`) protects auth endpoints and emits `429 RATE_LIMITED` responses; `AuditService` records security events to `audit_log` without leaking secrets.
 - **JWT Signing**: `JwtService` signs access tokens with asymmetric **RS256** (`sawt.jwt.private-key`, optional `sawt.jwt.previous-public-keys` rotation) and publishes public keys at `GET /.well-known/jwks.json`.
 - **CORS (Gap)**: No `CorsConfigurationSource` or `.cors(...)` configuration is currently present in `SecurityConfig`.

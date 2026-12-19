@@ -22,10 +22,10 @@ The Spring Boot API (`apps/api`) implements **Vertical Slice Architecture** ([v1
 
 | Area | Delivers |
 | :--- | :--- |
-| **PostgreSQL (`V1`–`V9`)** | `users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, `audit_log`, `event_outbox`, `processed_email_events` |
+| **PostgreSQL (`V1`–`V8`)** | `users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `audit_log`, `event_outbox`, `processed_email_events` |
 | **Auth Endpoints** | `POST /api/v1/auth/{signup,login,google,refresh,logout,verify-email,resend-verification,forgot-password,reset-password}` |
-| **User & Setup Endpoints** | `GET /api/v1/me`, `PATCH /api/v1/me`, `PATCH /api/v1/users/me/onboarding-profile`, `PATCH /api/v1/users/me/setup-status` |
-| **Key Engineering Decisions** | **1.** Vertical Slice encapsulation · **2.** Argon2id (`64 MiB`, 3 iterations) · **3.** Bucket4j rate limiting & anti-enumeration · **4.** 256-bit SHA-256 one-time tokens with `FOR UPDATE` row locking · **5.** 15m JWT + 30d rotating refresh token families (zero grace reuse revocation) · **6.** `RS256` asymmetric JWTs with `kid` rotation & `/.well-known/jwks.json` · **7.** Server-enforced 4-step onboarding state machine · **8.** Android Keystore credential storage · **9.** Dual-transaction (`REQUIRED` vs. `REQUIRES_NEW`) audit logging & 90-day batch purge · **10.** Transactional Outbox (`SKIP LOCKED` + RabbitMQ publisher confirms + immediate payload scrubbing) |
+| **User & Profile Endpoints** | `GET /api/v1/me`, `PATCH /api/v1/me`, `PATCH /api/v1/users/me/onboarding-profile` |
+| **Key Engineering Decisions** | **1.** Vertical Slice encapsulation · **2.** Argon2id (`64 MiB`, 3 iterations) · **3.** Bucket4j rate limiting & anti-enumeration · **4.** 256-bit SHA-256 one-time tokens with `FOR UPDATE` row locking · **5.** 15m JWT + 30d rotating refresh token families (zero grace reuse revocation) · **6.** `RS256` asymmetric JWTs with `kid` rotation & `/.well-known/jwks.json` · **7.** Hardware setup delegated to the Android client (account-level profile & email verification remain server-side) · **8.** Android Keystore credential storage · **9.** Dual-transaction (`REQUIRED` vs. `REQUIRES_NEW`) audit logging & 90-day batch purge · **10.** Transactional Outbox (`SKIP LOCKED` + RabbitMQ publisher confirms + immediate payload scrubbing) |
 
 - **Deep-Dive References:** [v1/decisions-and-flows.md](v1/decisions-and-flows.md) · [v1/design.md](v1/design.md) · [v1/checklist.md](v1/checklist.md)
 
@@ -37,7 +37,7 @@ The Spring Boot API (`apps/api`) implements **Vertical Slice Architecture** ([v1
 
 | Area | Delivers |
 | :--- | :--- |
-| **PostgreSQL (`V10`–`V18`)** | PowerSync-compatible `id UUID PRIMARY KEY` tables with indexed `user_id` (`ON DELETE CASCADE`): `phrase_groups`, `favorite_phrases`, `user_settings` (`id = user_id`), `emergency_config` (`id = user_id`), `emergency_contacts`, PowerSync publication (`V15`), `users.status`/`delete_after` (`V16`), `erasure_requests` (`V17`), and `event_outbox.user_id` (`V18`) *(note: `calibration_hints` is postponed)* |
+| **PostgreSQL (`V9`–`V17`)** | PowerSync-compatible `id UUID PRIMARY KEY` tables with indexed `user_id` (`ON DELETE CASCADE`): `phrase_groups`, `favorite_phrases`, `user_settings` (`id = user_id`), `emergency_config` (`id = user_id`), `emergency_contacts`, PowerSync publication (`V14`), `users.status`/`delete_after` (`V15`), `erasure_requests` (`V16`), and `event_outbox.user_id` (`V17`) *(note: `calibration_hints` is postponed)* |
 | **Sync & Account Endpoints** | `POST /api/v1/sync/upload` (PowerSync upload connector), `GET /.well-known/jwks.json` (PowerSync JWT auth), `DELETE /api/v1/users/me`, `POST /api/v1/auth/cancel-deletion` |
 | **Key Engineering Decisions** | **1.** PowerSync for real-time download streaming & new-device bootstrap + Spring Boot upload connector · **2.** Single-column `id UUID PRIMARY KEY` (UUIDv4 for collections, `CHECK (id = user_id)` for singletons) with `row.user_id == jwtUserId` guard · **3.** Whole-row LWW `(client_updated_at, device_id)` with `+5m` clamp / `-1y` reject · **4.** Atomic 100-op batch uploads, soft `group_id` references & per-user caps · **5.** Indefinite PostgreSQL tombstones for delete-vs-edit LWW (Sync Rules filter `AND deleted_at IS NULL`) · **6.** Standard `VARCHAR` `emergency_contacts` (TLS + disk encryption at rest) with immediate tombstone PII nulling (`ck_emergency_contacts_live`) · **7.** Open-Closed `ErasureStep` SPI with password re-authentication |
 

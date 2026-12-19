@@ -1,7 +1,6 @@
 package com.sawt.user;
 
 import com.sawt.user.dto.DeviceRegistrationCommand;
-import com.sawt.user.dto.SetupStep;
 import com.sawt.user.dto.UserCredentialsView;
 import com.sawt.user.dto.UserSummaryDto;
 import org.junit.jupiter.api.DisplayName;
@@ -23,8 +22,8 @@ class UserServiceTest {
     private UserService userService;
 
     @Test
-    @DisplayName("Should create user, profile with default avatar, and setup_progress at CONNECTION")
-    void shouldCreateAccountAndInitializeProfileAndSetup() {
+    @DisplayName("Should create user and profile with default avatar")
+    void shouldCreateAccountAndInitializeProfile() {
         Optional<UUID> createdUserId = userService.createAccountIfNotExists(
                 "Omar",
                 "Ahmed",
@@ -43,7 +42,6 @@ class UserServiceTest {
         assertThat(summary.firstName()).isEqualTo("Omar");
         assertThat(summary.lastName()).isEqualTo("Ahmed");
         assertThat(summary.pictureUrl()).isEqualTo("https://ui-avatars.com/api/?name=Omar+Ahmed");
-        assertThat(summary.setupStatus()).isEqualTo(SetupStep.CONNECTION);
     }
 
     @Test

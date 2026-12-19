@@ -1,6 +1,6 @@
 # Backend V2: Design, Endpoints, and ERD (Phase 2)
 
-This document is the unified structural reference for Phase 2 (`com.sawt.sync`, `com.sawt.account`): endpoint-to-slice index, PowerSync integration, Flyway migrations (`V10`–`V18`), and the full PostgreSQL ERD after Phase 2.
+This document is the unified structural reference for Phase 2 (`com.sawt.sync`, `com.sawt.account`): endpoint-to-slice index, PowerSync integration, Flyway migrations (`V9`–`V17`), and the full PostgreSQL ERD after Phase 2.
 
 - **Techniques, decisions, and workflows:** [decisions-and-flows.md](decisions-and-flows.md)
 - **Visual design & ERD:** [diagrams.excalidraw](diagrams.excalidraw)
@@ -13,7 +13,7 @@ This document is the unified structural reference for Phase 2 (`com.sawt.sync`, 
 - [Backend V2: Design, Endpoints, and ERD (Phase 2)](#backend-v2-design-endpoints-and-erd-phase-2)
   - [Contents](#contents)
   - [1. API endpoints by slice](#1-api-endpoints-by-slice)
-  - [2. Migrations (`V10`–`V18`)](#2-migrations-v10v18)
+  - [2. Migrations (`V9`–`V17`)](#2-migrations-v9v17)
   - [3. Full schema (Phase 1 + Phase 2)](#3-full-schema-phase-1--phase-2)
   - [4. Detailed Constraints \& Indexes Specification (Phase 2 additions)](#4-detailed-constraints--indexes-specification-phase-2-additions)
     - [Synced tables: shared index pattern](#synced-tables-shared-index-pattern)
@@ -33,21 +33,21 @@ REST request/response shapes must be maintained in [contracts/openapi.yml](../..
 
 Error bodies use the V1 `ErrorResponse` envelope. New codes: `SYNC_ENTITY_NOT_FOUND`, `SYNC_BATCH_TOO_LARGE`, `SYNC_LIMIT_EXCEEDED`, `ACCOUNT_PENDING_DELETION`.
 
-## 2. Migrations (`V10`–`V18`)
+## 2. Migrations (`V9`–`V17`)
 
-Phase 1 used `V1`–`V9` (including `V9__create_processed_email_events_table.sql`). Phase 2 continues the Flyway numbering (the roadmap's "`V2`" is the phase label, not the migration number). Migrations are the source of truth once they exist.
+Phase 1 used `V1`–`V8` (including `V8__create_processed_email_events_table.sql`, after `setup_progress` was removed and delegated to mobile). Phase 2 continues the Flyway numbering (the roadmap's "`V2`" is the phase label, not the migration number). Migrations are the source of truth once they exist.
 
 | Migration | File                                       | Contents                                                            |
 | :-------- | :----------------------------------------- | :------------------------------------------------------------------ |
-| `V10`     | `V10__create_phrase_groups_table.sql`      | `phrase_groups` + indexes                                           |
-| `V11`     | `V11__create_favorite_phrases_table.sql`   | `favorite_phrases` + indexes                                        |
-| `V12`     | `V12__create_user_settings_table.sql`      | `user_settings` + indexes                                           |
-| `V13`     | `V13__create_emergency_config_table.sql`   | `emergency_config` + indexes                                        |
-| `V14`     | `V14__create_emergency_contacts_table.sql` | `emergency_contacts` + indexes                                      |
-| `V15`     | `V15__create_powersync_publication.sql`    | `powersync` PostgreSQL logical replication publication              |
-| `V16`     | `V16__add_deletion_status_to_users.sql`    | `users.status` (`ACTIVE`/`PENDING_DELETION`), `delete_after` + idx  |
-| `V17`     | `V17__create_erasure_requests_table.sql`   | `erasure_requests` deletion ledger + indexes                        |
-| `V18`     | `V18__add_user_id_to_event_outbox.sql`     | nullable `event_outbox.user_id` + partial index (erasure cleanup)   |
+| `V9`      | `V9__create_phrase_groups_table.sql`       | `phrase_groups` + indexes                                           |
+| `V10`     | `V10__create_favorite_phrases_table.sql`   | `favorite_phrases` + indexes                                        |
+| `V11`     | `V11__create_user_settings_table.sql`      | `user_settings` + indexes                                           |
+| `V12`     | `V12__create_emergency_config_table.sql`   | `emergency_config` + indexes                                        |
+| `V13`     | `V13__create_emergency_contacts_table.sql` | `emergency_contacts` + indexes                                      |
+| `V14`     | `V14__create_powersync_publication.sql`    | `powersync` PostgreSQL logical replication publication              |
+| `V15`     | `V15__add_deletion_status_to_users.sql`    | `users.status` (`ACTIVE`/`PENDING_DELETION`), `delete_after` + idx  |
+| `V16`     | `V16__create_erasure_requests_table.sql`   | `erasure_requests` deletion ledger + indexes                        |
+| `V17`     | `V17__add_user_id_to_event_outbox.sql`     | nullable `event_outbox.user_id` + partial index (erasure cleanup)   |
 
 > **Postponed:** `calibration_hints` (per-armband sEMG gain/offset normalization) is deferred from Phase 2 and will be added in a later migration when armband calibration sync is scheduled.
 
@@ -59,7 +59,6 @@ erDiagram
     users ||--o{ devices : "owns (1:N)"
     users ||--o{ refresh_tokens : "has (1:N)"
     users ||--o{ one_time_tokens : "has (1:N)"
-    users ||--|| setup_progress : "has (1:1)"
     users ||--o{ audit_log : "triggers (1:N)"
     devices ||--o{ refresh_tokens : "issued to (1:N)"
     users ||--o{ phrase_groups : "owns (1:N)"
@@ -126,16 +125,6 @@ erDiagram
         timestamptz expires_at "created_at + 10 min TTL"
         timestamptz used_at "NULL until consumed"
         timestamptz created_at "Issue timestamp"
-    }
-
-    setup_progress {
-        uuid user_id PK, FK "PK, FK -> users.id (1:1)"
-        varchar current_step "CONNECTION..PHONE_COMPATIBILITY"
-        timestamptz connection_completed_at "Step 1 timestamp"
-        timestamptz calibration_completed_at "Step 2 timestamp"
-        timestamptz emergency_setup_completed_at "Step 3 timestamp"
-        timestamptz phone_compatibility_completed_at "Step 4 timestamp"
-        timestamptz updated_at "Transition timestamp"
     }
 
     audit_log {

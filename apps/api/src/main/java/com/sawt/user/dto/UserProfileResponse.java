@@ -16,7 +16,6 @@ public record UserProfileResponse(
             String pictureUrl,
             String arabicAudioLanguage,
             String signLanguageDialect,
-            String interfaceLanguage,
-            SetupStep setupStatus
+            String interfaceLanguage
     ) {}
 }

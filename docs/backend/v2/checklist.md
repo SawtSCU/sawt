@@ -13,12 +13,12 @@ Techniques & Flows: [decisions-and-flows.md](decisions-and-flows.md) · Design &
   - [ ] Confirm PowerSync Room initialization order (Room schema before PowerSync start) and upload batch format with the mobile team ([decisions-and-flows.md §8.1](decisions-and-flows.md#81-client-sync-lifecycle-android-room--powersync)).
   - [ ] Decide Google-only account deletion re-authentication (deferred with Google sign-in).
 
-- [ ] **Design and migrate the Phase 2 tables (`V10`–`V18`)** ([design.md §2](design.md#2-migrations-v10v18)–[§4](design.md#4-detailed-constraints--indexes-specification-phase-2-additions))
-  - [x] `V10`–`V14`: `phrase_groups`, `favorite_phrases`, `user_settings`, `emergency_config`, `emergency_contacts` with `id UUID PRIMARY KEY`, `user_id` FK (`ON DELETE CASCADE`), `idx_<t>_user_id`, singleton `CHECK (id = user_id)` constraints, and `ck_emergency_contacts_live`.
-  - [x] `V15`: `powersync` PostgreSQL logical replication publication for the five synced tables.
-  - [ ] `V16`: add `users.status` (`ACTIVE`/`PENDING_DELETION`), `delete_after`, check constraints, and `idx_users_pending_deletion`.
-  - [ ] `V17`: `erasure_requests` deletion ledger (no FK to `users`, `requested_by`, `delete_after`) with `user_ref`, `uq_erasure_requests_active` (`WHERE status IN ('SCHEDULED','IN_PROGRESS')`), and `idx_erasure_requests_status`.
-  - [ ] `V18`: nullable `event_outbox.user_id` + partial index `idx_event_outbox_user_id`.
+- [ ] **Design and migrate the Phase 2 tables (`V9`–`V17`)** ([design.md §2](design.md#2-migrations-v9v17)–[§4](design.md#4-detailed-constraints--indexes-specification-phase-2-additions))
+  - [x] `V9`–`V13`: `phrase_groups`, `favorite_phrases`, `user_settings`, `emergency_config`, `emergency_contacts` with `id UUID PRIMARY KEY`, `user_id` FK (`ON DELETE CASCADE`), `idx_<t>_user_id`, singleton `CHECK (id = user_id)` constraints, and `ck_emergency_contacts_live`.
+  - [x] `V14`: `powersync` PostgreSQL logical replication publication for the five synced tables.
+  - [ ] `V15`: add `users.status` (`ACTIVE`/`PENDING_DELETION`), `delete_after`, check constraints, and `idx_users_pending_deletion`.
+  - [ ] `V16`: `erasure_requests` deletion ledger (no FK to `users`, `requested_by`, `delete_after`) with `user_ref`, `uq_erasure_requests_active` (`WHERE status IN ('SCHEDULED','IN_PROGRESS')`), and `idx_erasure_requests_status`.
+  - [ ] `V17`: nullable `event_outbox.user_id` + partial index `idx_event_outbox_user_id`.
   - [ ] Configure PostgreSQL logical replication (`wal_level = logical`, PowerSync publication) and Sync Rules (`WHERE user_id = bucket.user_id AND deleted_at IS NULL`).
   - [ ] Verify cascade: deleting a `users` row removes every V1 + V2 user-owned row (both live rows and tombstones).
 

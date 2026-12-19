@@ -111,7 +111,6 @@ class GoogleAuthIntegrationTest {
                 .andExpect(jsonPath("$.data.user.firstName").value("Sara"))
                 .andExpect(jsonPath("$.data.user.lastName").value("Hassan"))
                 .andExpect(jsonPath("$.data.user.pictureUrl").value("https://lh3.googleusercontent.com/a/sara"))
-                .andExpect(jsonPath("$.data.user.setupStatus").value("CONNECTION"))
                 .andReturn();
 
         JsonNode data = objectMapper.readTree(result.getResponse().getContentAsString()).get("data");

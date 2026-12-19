@@ -2,9 +2,7 @@ package com.sawt.common.config;
 
 import com.sawt.user.UserService;
 import com.sawt.user.dto.DeviceRegistrationCommand;
-import com.sawt.user.dto.SetupStep;
 import com.sawt.user.dto.UpdateOnboardingProfileRequest;
-import com.sawt.user.dto.UpdateSetupStatusRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
@@ -15,7 +13,6 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -78,14 +75,6 @@ public class DevDatabaseSeeder implements ApplicationRunner {
                 userId,
                 new UpdateOnboardingProfileRequest("ar-EG", "egyptian", "ar")
         );
-        for (SetupStep step : List.of(
-                SetupStep.CONNECTION,
-                SetupStep.CALIBRATION,
-                SetupStep.EMERGENCY_SETUP,
-                SetupStep.PHONE_COMPATIBILITY
-        )) {
-            userService.updateSetupStatus(userId, new UpdateSetupStatusRequest(step));
-        }
         userService.registerOrUpdateDevice(
                 userId,
                 new DeviceRegistrationCommand(DEFAULT_DEVICE_ID, "android", "Dev Pixel 8", null)

@@ -493,60 +493,6 @@ paths:
         "401":
           $ref: "#/components/responses/UnauthorizedError"
 
-  /users/me/setup-status:
-    patch:
-      summary: Progress onboarding setup stage
-      description: >
-        Marks an onboarding step as completed. Steps must progress sequentially:
-        CONNECTION -> CALIBRATION -> EMERGENCY_SETUP -> PHONE_COMPATIBILITY.
-      operationId: updateSetupStatus
-      tags:
-        - Onboarding
-      security:
-        - BearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/SetupStatusUpdateRequest"
-            example:
-              completedStep: CONNECTION
-      responses:
-        "200":
-          description: Updated setup progression.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SetupStatusResponse"
-              example:
-                data:
-                  completedSteps:
-                    - CONNECTION
-                  currentStep: CALIBRATION
-                  setupComplete: false
-        "400":
-          $ref: "#/components/responses/ValidationError"
-        "401":
-          $ref: "#/components/responses/UnauthorizedError"
-        "409":
-          description: Step progression error.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-              examples:
-                outOfOrder:
-                  value:
-                    code: STEP_OUT_OF_ORDER
-                    message: Step cannot be completed out of order.
-                    requestId: 7f3c-8a1b
-                alreadyCompleted:
-                  value:
-                    code: STEP_ALREADY_COMPLETED
-                    message: This step has already been completed.
-                    requestId: 7f3c-8a1b
-
   /sync/upload:
     post:
       summary: Upload offline sync mutations (PowerSync Upload Connector)
@@ -734,7 +680,6 @@ components:
         - lastName
         - email
         - pictureUrl
-        - setupStatus
       properties:
         id:
           type: string
@@ -754,17 +699,6 @@ components:
           format: uri
           description: Profile picture or default generated avatar URL based on user name.
           example: https://ui-avatars.com/api/?name=Omar+Ahmed
-        setupStatus:
-          $ref: "#/components/schemas/SetupStep"
-
-    SetupStep:
-      type: string
-      enum:
-        - CONNECTION
-        - CALIBRATION
-        - EMERGENCY_SETUP
-        - PHONE_COMPATIBILITY
-        - COMPLETED
 
     SignupRequest:
       type: object
@@ -1052,37 +986,6 @@ components:
             interfaceLanguage:
               type: string
               example: ar
-
-    SetupStatusUpdateRequest:
-      type: object
-      required:
-        - completedStep
-      properties:
-        completedStep:
-          $ref: "#/components/schemas/SetupStep"
-
-    SetupStatusResponse:
-      type: object
-      required:
-        - data
-      properties:
-        data:
-          type: object
-          required:
-            - completedSteps
-            - setupComplete
-          properties:
-            completedSteps:
-              type: array
-              items:
-                $ref: "#/components/schemas/SetupStep"
-            currentStep:
-              allOf:
-                - $ref: "#/components/schemas/SetupStep"
-              nullable: true
-            setupComplete:
-              type: boolean
-              example: false
 
     MessageResponse:
       type: object
