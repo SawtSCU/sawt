@@ -58,4 +58,48 @@ class MailTemplateRendererTest {
         assertThat(message.htmlBody()).contains(actionUrl);
         assertThat(message.textBody()).contains(actionUrl);
     }
+
+    @Test
+    void rendersAccountDeletionScheduledAndCompletedInArabicAndEnglish() {
+        NotificationRequested scheduledAr = NotificationRequested.of(
+                NotificationType.ACCOUNT_DELETION_SCHEDULED,
+                "user@example.com",
+                "ar",
+                Map.of("deleteAfter", "2027-01-18")
+        );
+        MailMessage scheduledArMsg = renderer.render(scheduledAr);
+        assertThat(scheduledArMsg.subject()).isEqualTo("تم جدولة حذف حسابك في صوت");
+        assertThat(scheduledArMsg.htmlBody()).contains("dir=\"rtl\"").contains("2027-01-18");
+        assertThat(scheduledArMsg.textBody()).contains("2027-01-18");
+
+        NotificationRequested scheduledEn = NotificationRequested.of(
+                NotificationType.ACCOUNT_DELETION_SCHEDULED,
+                "user@example.com",
+                "en",
+                Map.of("deleteAfter", "2027-01-18")
+        );
+        MailMessage scheduledEnMsg = renderer.render(scheduledEn);
+        assertThat(scheduledEnMsg.subject()).isEqualTo("Your Sawt account is scheduled for deletion");
+        assertThat(scheduledEnMsg.htmlBody()).contains("lang=\"en\"").contains("2027-01-18");
+
+        NotificationRequested completedAr = NotificationRequested.of(
+                NotificationType.ACCOUNT_DELETION_COMPLETED,
+                "user@example.com",
+                "ar",
+                Map.of()
+        );
+        MailMessage completedArMsg = renderer.render(completedAr);
+        assertThat(completedArMsg.subject()).isEqualTo("تم حذف حسابك في صوت نهائياً");
+        assertThat(completedArMsg.htmlBody()).contains("dir=\"rtl\"");
+
+        NotificationRequested completedEn = NotificationRequested.of(
+                NotificationType.ACCOUNT_DELETION_COMPLETED,
+                "user@example.com",
+                "en",
+                Map.of()
+        );
+        MailMessage completedEnMsg = renderer.render(completedEn);
+        assertThat(completedEnMsg.subject()).isEqualTo("Your Sawt account has been permanently deleted");
+        assertThat(completedEnMsg.htmlBody()).contains("lang=\"en\"");
+    }
 }

@@ -55,6 +55,17 @@ sawt:
     enabled: true
     auth-capacity: 25
     auth-refill-seconds: 60
+    sync-upload-capacity: 60
+    sync-upload-refill-seconds: 60
+    account-delete-capacity: 3
+    account-delete-refill-seconds: 3600
+  account:
+    erasure:
+      grace-period: 30d
+      purge-enabled: false
+      purge-interval: 15m
+      batch-size: 50
+      stale-in-progress-threshold: 10m
 
 logging:
   level:

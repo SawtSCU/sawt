@@ -27,7 +27,7 @@ import com.sawt.user.UserService;
 import com.sawt.user.dto.DeviceRegistrationCommand;
 import com.sawt.user.dto.GoogleUserProvisionCommand;
 import com.sawt.user.dto.GoogleUserProvisionResult;
-import com.sawt.user.dto.UserCredentialsView;
+import com.sawt.user.dto.UserAccountSnapshot;
 import com.sawt.user.dto.UserSummaryDto;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -44,8 +44,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Orchestrates the authentication slice workflows: account signup, email verification,
- * credential login (Argon2id + email-verified gate), refresh-token rotation, logout,
+ * Orchestrates the authentication slice workflows: account signup, email
+ * verification,
+ * credential login (Argon2id + email-verified gate), refresh-token rotation,
+ * logout,
  * and password recovery with anti-enumeration responses.
  */
 @Service
@@ -53,10 +55,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AuthService {
 
-    private static final String SIGNUP_MESSAGE =
-            "If this email can be registered, a verification email has been sent.";
-    private static final String FORGOT_PASSWORD_MESSAGE =
-            "If an account with that email exists, password reset instructions have been sent.";
+    private static final String SIGNUP_MESSAGE = "If this email can be registered, a verification email has been sent.";
+    private static final String FORGOT_PASSWORD_MESSAGE = "If an account with that email exists, password reset instructions have been sent.";
 
     private final UserService userService;
     private final TokenService tokenService;
@@ -69,7 +69,8 @@ public class AuthService {
     private final AuthLinkProperties authLinkProperties;
 
     /**
-     * Registers a new account if the email is unused and sends a 10-minute verification token.
+     * Registers a new account if the email is unused and sends a 10-minute
+     * verification token.
      * Always returns an identical generic response to prevent account enumeration.
      */
     @Transactional
@@ -84,28 +85,26 @@ public class AuthService {
                 request.firstName(),
                 request.lastName(),
                 normalizedEmail,
-                passwordHash
-        );
+                passwordHash);
 
         createdUserId.ifPresent(userId -> {
             issueAndSendOneTimeToken(
                     userId,
                     normalizedEmail,
                     OneTimeToken.TYPE_EMAIL_VERIFICATION,
-                    NotificationType.EMAIL_VERIFICATION
-            );
+                    NotificationType.EMAIL_VERIFICATION);
             AuditContext.userId(userId);
             AuditContext.markRecorded();
         });
 
         return new SignupResponse(
                 new SignupResponse.SignupData(normalizedEmail, false),
-                SIGNUP_MESSAGE
-        );
+                SIGNUP_MESSAGE);
     }
 
     /**
-     * Verifies a user's email address by consuming a valid {@code EMAIL_VERIFICATION} token.
+     * Verifies a user's email address by consuming a valid
+     * {@code EMAIL_VERIFICATION} token.
      */
     @Transactional
     @Audited(AuditEventType.EMAIL_VERIFIED)
@@ -117,74 +116,74 @@ public class AuthService {
     }
 
     /**
-     * Re-issues an email verification token if the account exists and is still unverified,
+     * Re-issues an email verification token if the account exists and is still
+     * unverified,
      * returning a generic anti-enumeration response in all cases.
      */
     @Transactional
     public MessageResponse resendVerification(ResendVerificationRequest request) {
-        userService.findCredentialsByEmail(request.email()).ifPresent(creds -> {
-            if (!creds.emailVerified()) {
+        userService.findAccountSnapshotByEmail(request.email()).ifPresent(account -> {
+            if (!account.emailVerified() && !account.isPendingDeletion()) {
                 issueAndSendOneTimeToken(
-                        creds.userId(),
-                        creds.email(),
+                        account.userId(),
+                        account.email(),
                         OneTimeToken.TYPE_EMAIL_VERIFICATION,
-                        NotificationType.EMAIL_VERIFICATION
-                );
+                        NotificationType.EMAIL_VERIFICATION);
             }
         });
         return new MessageResponse(SIGNUP_MESSAGE);
     }
 
     /**
-     * Authenticates a verified user via Argon2id, registers/updates their device record,
+     * Authenticates a verified user via Argon2id, registers/updates their device
+     * record,
      * and issues an access JWT plus a new refresh-token family.
      */
     @Transactional
-    @Audited(
-            value = AuditEventType.LOGIN_SUCCESS,
-            onFailure = AuditEventType.LOGIN_FAILED,
-            metadata = "deviceId=#request.device().deviceId().toString()"
-    )
+    @Audited(value = AuditEventType.LOGIN_SUCCESS, onFailure = AuditEventType.LOGIN_FAILED, metadata = "deviceId=#request.device().deviceId().toString()")
     public AuthSuccessResponse login(LoginRequest request) {
-        UserCredentialsView credentials = userService.findCredentialsByEmail(request.email())
+        UserAccountSnapshot account = userService.findAccountSnapshotByEmail(request.email())
                 .orElseThrow(() -> {
                     AuditContext.meta("reason", "USER_NOT_FOUND");
                     return invalidCredentials();
                 });
 
-        if (credentials.passwordHash() == null
-                || !passwordEncoder.matches(request.password(), credentials.passwordHash())) {
-            AuditContext.userId(credentials.userId());
+        if (account.passwordHash() == null
+                || !passwordEncoder.matches(request.password(), account.passwordHash())) {
+            AuditContext.userId(account.userId());
             AuditContext.meta("reason", "BAD_PASSWORD");
             throw invalidCredentials();
         }
 
-        if (!credentials.emailVerified()) {
-            AuditContext.userId(credentials.userId());
+        if (account.isPendingDeletion()) {
+            AuditContext.userId(account.userId());
+            AuditContext.meta("reason", "ACCOUNT_PENDING_DELETION");
+            throw pendingDeletionException(account);
+        }
+
+        if (!account.emailVerified()) {
+            AuditContext.userId(account.userId());
             AuditContext.meta("reason", "EMAIL_NOT_VERIFIED");
             throw new ApiException(
                     HttpStatus.FORBIDDEN,
                     "EMAIL_NOT_VERIFIED",
-                    "Email verification is required before logging in."
-            );
+                    "Email verification is required before logging in.");
         }
 
-        AuditContext.userId(credentials.userId());
+        AuditContext.userId(account.userId());
 
-        return issueSession(credentials.userId(), request.device());
+        return issueSession(account.userId(), request.device());
     }
 
     /**
-     * Verifies a mobile-issued Google OIDC ID token, resolves or provisions the user account
-     * (with pre-hijacking protection on unverified email collisions), registers the device,
+     * Verifies a mobile-issued Google OIDC ID token, resolves or provisions the
+     * user account
+     * (with pre-hijacking protection on unverified email collisions), registers the
+     * device,
      * and issues a Sawt access JWT and rotating refresh-token family.
      */
     @Transactional
-    @Audited(
-            value = AuditEventType.LOGIN_SUCCESS,
-            onFailure = AuditEventType.LOGIN_FAILED,
-            metadata = "provider='google',deviceId=#request.device().deviceId().toString()"
-    )
+    @Audited(value = AuditEventType.LOGIN_SUCCESS, onFailure = AuditEventType.LOGIN_FAILED, metadata = "provider='google',deviceId=#request.device().deviceId().toString()")
     public AuthSuccessResponse loginWithGoogle(GoogleAuthRequest request) {
         AuditContext.meta("provider", "google");
         GoogleUserClaims claims = googleIdTokenVerifier.verify(request.idToken());
@@ -196,15 +195,20 @@ public class AuthService {
                         claims.email(),
                         resolvedNames[0],
                         resolvedNames[1],
-                        claims.pictureUrl()
-                )
-        );
+                        claims.pictureUrl()));
+
+        userService.getAccountSnapshot(provisionResult.userId())
+                .filter(UserAccountSnapshot::isPendingDeletion)
+                .ifPresent(account -> {
+                    AuditContext.userId(account.userId());
+                    AuditContext.meta("reason", "ACCOUNT_PENDING_DELETION");
+                    throw pendingDeletionException(account);
+                });
 
         if (provisionResult.clearedUnverifiedPassword()) {
             oneTimeTokenService.invalidateActiveTokens(
                     provisionResult.userId(),
-                    OneTimeToken.TYPE_EMAIL_VERIFICATION
-            );
+                    OneTimeToken.TYPE_EMAIL_VERIFICATION);
         }
 
         AuditContext.userId(provisionResult.userId());
@@ -219,8 +223,7 @@ public class AuthService {
      */
     @Transactional(noRollbackFor = ApiException.class)
     public RefreshTokenResponse refresh(RefreshTokenRequest request) {
-        TokenService.IssuedRefreshToken rotated =
-                tokenService.rotate(request.refreshToken(), request.deviceId());
+        TokenService.IssuedRefreshToken rotated = tokenService.rotate(request.refreshToken(), request.deviceId());
         String newAccessToken = jwtService.issueAccessToken(rotated.userId());
 
         return new RefreshTokenResponse(
@@ -228,48 +231,43 @@ public class AuthService {
                         newAccessToken,
                         jwtProperties.accessTokenTtlSeconds(),
                         rotated.rawToken(),
-                        rotated.expiresInSeconds()
-                )
-        );
+                        rotated.expiresInSeconds()));
     }
 
     /**
-     * Revokes the current session's refresh token or all device sessions for the user.
+     * Revokes the current session's refresh token or all device sessions for the
+     * user.
      */
     @Transactional
-    @Audited(
-            value = AuditEventType.LOGOUT,
-            userId = "#authenticatedUserId",
-            metadata = "allDevices=#request.isAllDevices()"
-    )
+    @Audited(value = AuditEventType.LOGOUT, userId = "#authenticatedUserId", metadata = "allDevices=#request.isAllDevices()")
     public MessageResponse logout(UUID authenticatedUserId, LogoutRequest request) {
         tokenService.revokeOnLogout(
                 authenticatedUserId,
                 request.refreshToken(),
-                request.isAllDevices()
-        );
+                request.isAllDevices());
         return new MessageResponse("Logged out.");
     }
 
     /**
-     * Dispatches a 10-minute password-reset token if the email exists, returning a generic
+     * Dispatches a 10-minute password-reset token if the email exists, returning a
+     * generic
      * anti-enumeration response regardless of whether an account was found.
      */
     @Transactional
     @Audited(value = AuditEventType.PASSWORD_RESET_REQUESTED, conditional = true)
     public MessageResponse forgotPassword(ForgotPasswordRequest request) {
-        userService.findCredentialsByEmail(request.email()).ifPresent(creds -> {
-            // Google-only accounts have no local password; avoid issuing a password-reset token
-            if (creds.passwordHash() == null) {
+        userService.findAccountSnapshotByEmail(request.email()).ifPresent(account -> {
+            // Google-only or pending-deletion accounts should not receive password-reset
+            // tokens
+            if (account.passwordHash() == null || account.isPendingDeletion()) {
                 return;
             }
             issueAndSendOneTimeToken(
-                    creds.userId(),
-                    creds.email(),
+                    account.userId(),
+                    account.email(),
                     OneTimeToken.TYPE_PASSWORD_RESET,
-                    NotificationType.PASSWORD_RESET
-            );
-            AuditContext.userId(creds.userId());
+                    NotificationType.PASSWORD_RESET);
+            AuditContext.userId(account.userId());
             AuditContext.markRecorded();
         });
         return new MessageResponse(FORGOT_PASSWORD_MESSAGE);
@@ -302,13 +300,10 @@ public class AuthService {
                         deviceDto.deviceId(),
                         deviceDto.platform(),
                         deviceDto.name(),
-                        deviceDto.pushToken()
-                )
-        );
+                        deviceDto.pushToken()));
 
         String accessToken = jwtService.issueAccessToken(userId);
-        TokenService.IssuedRefreshToken issuedRefresh =
-                tokenService.issueNewFamily(userId, internalDeviceId);
+        TokenService.IssuedRefreshToken issuedRefresh = tokenService.issueNewFamily(userId, internalDeviceId);
         UserSummaryDto userSummary = userService.getUserSummary(userId);
 
         return new AuthSuccessResponse(
@@ -317,29 +312,28 @@ public class AuthService {
                         jwtProperties.accessTokenTtlSeconds(),
                         issuedRefresh.rawToken(),
                         issuedRefresh.expiresInSeconds(),
-                        userSummary
-                )
-        );
+                        userSummary));
     }
 
     private void issueAndSendOneTimeToken(
             UUID userId,
             String email,
             String tokenType,
-            NotificationType notificationType
-    ) {
+            NotificationType notificationType) {
         String rawToken = oneTimeTokenService.issueToken(userId, tokenType);
         String actionPath = switch (notificationType) {
             case EMAIL_VERIFICATION -> AuthLinkProperties.VERIFY_EMAIL_PATH;
             case PASSWORD_RESET -> AuthLinkProperties.RESET_PASSWORD_PATH;
+            default ->
+                throw new IllegalArgumentException("Unsupported one-time token notification type: " + notificationType);
         };
         String actionUrl = authLinkProperties.buildActionUrl(actionPath, rawToken);
-        eventPublisher.publishEvent(NotificationRequested.of(
+        eventPublisher.publishEvent(NotificationRequested.forUser(
+                userId,
                 notificationType,
                 email,
                 "ar",
-                Map.of("token", rawToken, "actionUrl", actionUrl)
-        ));
+                Map.of("token", rawToken, "actionUrl", actionUrl)));
     }
 
     private static void validatePasswordsMatch(String password, String passwordConfirm) {
@@ -351,9 +345,7 @@ public class AuthService {
                     List.of(new ValidationErrorDetail(
                             "passwordConfirm",
                             "PASSWORDS_DO_NOT_MATCH",
-                            "Passwords do not match."
-                    ))
-            );
+                            "Passwords do not match.")));
         }
     }
 
@@ -367,14 +359,21 @@ public class AuthService {
                 family = parts[1];
             }
         }
-        return new String[]{given, family};
+        return new String[] { given, family };
     }
 
     private static ApiException invalidCredentials() {
         return new ApiException(
                 HttpStatus.UNAUTHORIZED,
                 "INVALID_CREDENTIALS",
-                "Invalid email or password."
-        );
+                "Invalid email or password.");
+    }
+
+    private static ApiException pendingDeletionException(UserAccountSnapshot account) {
+        return new ApiException(
+                HttpStatus.FORBIDDEN,
+                "ACCOUNT_PENDING_DELETION",
+                "This account is scheduled for deletion. Sign in again to confirm cancellation.",
+                Map.of("deleteAfter", account.deleteAfter().toString()));
     }
 }

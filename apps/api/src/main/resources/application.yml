@@ -75,6 +75,17 @@ sawt:
     enabled: ${RATE_LIMIT_ENABLED:false}
     auth-capacity: ${RATE_LIMIT_AUTH_CAPACITY:10}
     auth-refill-seconds: ${RATE_LIMIT_AUTH_REFILL_SECONDS:60}
+    sync-upload-capacity: ${RATE_LIMIT_SYNC_UPLOAD_CAPACITY:60}
+    sync-upload-refill-seconds: ${RATE_LIMIT_SYNC_UPLOAD_REFILL_SECONDS:60}
+    account-delete-capacity: ${RATE_LIMIT_ACCOUNT_DELETE_CAPACITY:3}
+    account-delete-refill-seconds: ${RATE_LIMIT_ACCOUNT_DELETE_REFILL_SECONDS:3600}
+  account:
+    erasure:
+      grace-period: ${ACCOUNT_ERASURE_GRACE_PERIOD:30d}
+      purge-enabled: ${ACCOUNT_ERASURE_PURGE_ENABLED:true}
+      purge-interval: ${ACCOUNT_ERASURE_PURGE_INTERVAL:15m}
+      batch-size: ${ACCOUNT_ERASURE_BATCH_SIZE:50}
+      stale-in-progress-threshold: ${ACCOUNT_ERASURE_STALE_THRESHOLD:10m}
 
 management:
   endpoints:

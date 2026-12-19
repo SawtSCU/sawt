@@ -51,6 +51,7 @@ class OutboxEventListener {
         Map<String, Object> payload = objectMapper.convertValue(event, MAP_TYPE);
         outboxRepository.save(OutboxEntry.pending(
                 event.eventId(),
+                event.userId(),
                 "NotificationRequested",
                 event.type().routingKey(),
                 payload));

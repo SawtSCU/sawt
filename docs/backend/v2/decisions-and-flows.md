@@ -301,17 +301,48 @@ Because Sawt uses **Vertical Slice Architecture**, `com.sawt.account` must not d
 
 Sawt uses a **hybrid deletion model**: `DELETE /api/v1/users/me` immediately locks the account, revokes all sessions, and schedules hard deletion after a **30-day grace period** (`PENDING_DELETION`); a background worker (`AccountErasurePurgeJob`) executes the irreversible hard-delete once the grace period expires (satisfying GDPR's 30-day erasure window while protecting users from accidental or malicious single-click loss).
 
+> **At a Glance (High-Level Flow):**
+> A deletion request locks the account and starts a 30-day grace period. During that window, the user can sign in and confirm cancellation to restore their account. Once the grace period expires, a background worker permanently removes the user's data and sends a final confirmation email.
+>
+> ```mermaid
+> sequenceDiagram
+>     actor User
+>     participant App as Mobile App / API
+>     participant DB as Database
+>     participant Worker as Background Worker
+>     participant Mail as Email Service
+>
+>     User->>App: Request account deletion (re-authenticate)
+>     App->>DB: Mark account pending deletion & record request (+30d)
+>     App->>DB: Revoke sessions & cancel pending emails
+>     App->>Mail: Send "Scheduled for deletion" email
+>     App-->>User: Account deactivated (grace period started)
+>
+>     alt User cancels within 30 days
+>         User->>App: Attempt to sign in
+>         App-->>User: Prompt to confirm cancellation (shows deadline)
+>         User->>App: Confirm cancellation
+>         App->>DB: Restore account & mark request cancelled
+>         App-->>User: Account restored (can sign in normally)
+>     else Grace period expires
+>         Worker->>DB: Periodically check for due or failed requests
+>         Worker->>DB: Permanently delete user & all related data
+>         Worker->>DB: Record deletion as completed (no PII)
+>         Worker->>Mail: Send "Account permanently deleted" email
+>     end
+> ```
+
 ##### Data Inventory (Where User Data Lives)
 
-| Store / System | User Data Held | Deletion Behavior |
-| :--- | :--- | :--- |
-| **PostgreSQL (user-owned)** | `users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `phrase_groups`, `favorite_phrases`, `user_settings`, `emergency_config`, `emergency_contacts` | Hard-deleted via `ON DELETE CASCADE` from `users(id)` when the purge job runs. Safe because all tables are single-user owned (no shared/team/financial records). |
-| **PostgreSQL (`audit_log`)** | Security events (`ip_address`, `user_agent`, redacted `metadata`) | `ON DELETE SET NULL` on `user_id`; anonymized rows retained for 90 days until `AuditRetentionJob` purges them. |
-| **PostgreSQL (`event_outbox`)** | Pending verification/reset email payloads | `PENDING` rows marked `DEAD` and `payload` nulled immediately on request and again during purge (`V18` `idx_event_outbox_user_id`). |
-| **PostgreSQL (`erasure_requests`)** | Opaque `user_ref`, `requested_by`, `status`, `steps`, timestamps (zero PII) | **Deletion Ledger** (`V17`, no FK). Survives hard-delete as GDPR proof and is re-applied after any DB backup restore so erased users are never resurrected. |
-| **PowerSync + Android Room** | Synced tables + local Room DB & Keystore tokens | `PENDING_DELETION` accounts are blocked from syncing/refreshing tokens; on purge, WAL deletes clear synced rows and clients wipe local Room DB & Keystore on `401`. |
-| **Redis** | Future per-user caches / rate-limit state | Plug in `RedisErasureStep` via `ErasureStep` SPI whenever per-user Redis keys are introduced. |
-| **RabbitMQ / SMTP** | In-flight emails + deletion lifecycle notifications | Pending outbox emails cancelled; `(email, locale)` captured in memory before hard-delete to send the final confirmation email without storing PII in the ledger. |
+| Store / System                      | User Data Held                                                                                                                                                           | Deletion Behavior                                                                                                                                                   |
+| :---------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **PostgreSQL (user-owned)**         | `users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `phrase_groups`, `favorite_phrases`, `user_settings`, `emergency_config`, `emergency_contacts` | Hard-deleted via `ON DELETE CASCADE` from `users(id)` when the purge job runs. Safe because all tables are single-user owned (no shared/team/financial records).    |
+| **PostgreSQL (`audit_log`)**        | Security events (`ip_address`, `user_agent`, redacted `metadata`)                                                                                                        | `ON DELETE SET NULL` on `user_id`; anonymized rows retained for 90 days until `AuditRetentionJob` purges them.                                                      |
+| **PostgreSQL (`event_outbox`)**     | Pending verification/reset email payloads                                                                                                                                | `PENDING` rows marked `DEAD` and `payload` nulled immediately on request and again during purge (`V18` `idx_event_outbox_user_id`).                                 |
+| **PostgreSQL (`erasure_requests`)** | Opaque `user_ref`, `requested_by`, `status`, `steps`, timestamps (zero PII)                                                                                              | **Deletion Ledger** (`V17`, no FK). Survives hard-delete as GDPR proof and is re-applied after any DB backup restore so erased users are never resurrected.         |
+| **PowerSync + Android Room**        | Synced tables + local Room DB & Keystore tokens                                                                                                                          | `PENDING_DELETION` accounts are blocked from syncing/refreshing tokens; on purge, WAL deletes clear synced rows and clients wipe local Room DB & Keystore on `401`. |
+| **Redis**                           | Future per-user caches / rate-limit state                                                                                                                                | Plug in `RedisErasureStep` via `ErasureStep` SPI whenever per-user Redis keys are introduced.                                                                       |
+| **RabbitMQ / SMTP**                 | In-flight emails + deletion lifecycle notifications                                                                                                                      | Pending outbox emails cancelled; `(email, locale)` captured in memory before hard-delete to send the final confirmation email without storing PII in the ledger.    |
 
 ##### Phase A — Deletion Request (`DELETE /api/v1/users/me` → `202 Accepted`)
 
@@ -322,7 +353,7 @@ Sawt uses a **hybrid deletion model**: `DELETE /api/v1/users/me` immediately loc
    - Partial unique index `uq_erasure_requests_active` (`WHERE status IN ('SCHEDULED','IN_PROGRESS')`) prevents concurrent duplicate requests (`409 Conflict`).
 3. **Immediate Access Revocation & Notification:**
    - Revokes all `refresh_tokens` immediately (blocking new Access JWTs and PowerSync tokens) and cancels all `PENDING` `event_outbox` rows for the user (`V18`, populated by V1 publishers via `NotificationRequested.userId`).
-   - Queues a *"Your account is scheduled for deletion on `<date>` — log in within 30 days to cancel"* email.
+   - Queues a _"Your account is scheduled for deletion on `<date>` — log in within 30 days to cancel"_ email.
    - Returns `202 Accepted` with `{ status: "PENDING_DELETION", deleteAfter }`.
 4. **Centralized Lockout Guard (Preventing Soft-Delete Leaks):**
    - Because an already-issued Access JWT remains cryptographically valid for up to 15 minutes, a centralized post-auth guard checks that the `users` row exists **and** has `status = 'ACTIVE'`, returning `401 Unauthorized` immediately on all `/api/v1/me*`, `/api/v1/users/me*`, and `/api/v1/sync/upload` requests if the user is `PENDING_DELETION` or erased.
@@ -339,12 +370,12 @@ Sawt uses a **hybrid deletion model**: `DELETE /api/v1/users/me` immediately loc
 2. **Pre-Delete Snapshot:** Captures `(email, locale)` in memory before deleting `users` so the final confirmation email can be dispatched without ever persisting PII in `erasure_requests`.
 3. **Ordered Idempotent `ErasureStep` Execution:**
    - Marks `erasure_requests.status = 'IN_PROGRESS'` (`REQUIRES_NEW`).
-   - **Step 1 — `OutboxErasureStep` (`@Order(10)`):** Cancels any remaining `PENDING` `event_outbox` rows and nulls payloads. *(Accepted trade-off: messages already claimed by `OutboxRelay` or queued in RabbitMQ may complete in-flight.)*
+   - **Step 1 — `OutboxErasureStep` (`@Order(10)`):** Cancels any remaining `PENDING` `event_outbox` rows and nulls payloads. _(Accepted trade-off: messages already claimed by `OutboxRelay` or queued in RabbitMQ may complete in-flight.)_
    - **Step 2 — `SessionRevocationErasureStep` (`@Order(20)`):** Ensures all `refresh_tokens` are revoked.
-   - *(Future external steps—e.g. `RedisErasureStep` at `@Order(50)`—run here while the `users` row still exists.)*
+   - _(Future external steps—e.g. `RedisErasureStep` at `@Order(50)`—run here while the `users` row still exists.)_
    - **Step 3 (Always Last) — `PostgresUserErasureStep` (`@Order(1000)`):** Deletes the `users` row; `ON DELETE CASCADE` atomically purges all Phase 1 & Phase 2 user-owned tables (live + tombstones), while `audit_log.user_id` becomes `NULL` (`ON DELETE SET NULL`).
 4. **Completion, Final Email & Failure Recovery:**
-   - **On success:** Updates `erasure_requests` to `status = 'COMPLETED'`, `completed_at = now()`, writes an anonymized `ACCOUNT_ERASED` audit event (`user_id = NULL`, `metadata.erasure_request_id`), and enqueues the final *"Your Sawt account has been permanently deleted"* confirmation email (with `user_id = NULL`).
+   - **On success:** Updates `erasure_requests` to `status = 'COMPLETED'`, `completed_at = now()`, writes an anonymized `ACCOUNT_ERASED` audit event (`user_id = NULL`, `metadata.erasure_request_id`), and enqueues the final _"Your Sawt account has been permanently deleted"_ confirmation email (with `user_id = NULL`).
    - **On failure:** Records `status = 'FAILED'`, per-step outcomes in `steps` JSON, and `failure_reason` in `REQUIRES_NEW`; the next scheduled run of `AccountErasurePurgeJob` retries safely because every `ErasureStep` is idempotent.
 5. **Backups & Deletion Ledger:** Database backups expire on their normal rotation; after any point-in-time restore, operations re-applies `erasure_requests` (`WHERE status = 'COMPLETED'`) by `user_ref` so previously erased accounts are never resurrected.
 

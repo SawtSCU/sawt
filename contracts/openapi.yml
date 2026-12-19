@@ -96,15 +96,24 @@ paths:
                 message: Invalid email or password.
                 requestId: 7f3c-8a1b
         "403":
-          description: Email is not verified (only returned if password matches).
+          description: Email is not verified, or account is pending deletion (only returned if password matches).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-              example:
-                code: EMAIL_NOT_VERIFIED
-                message: Email verification required before login.
-                requestId: 7f3c-8a1b
+              examples:
+                emailNotVerified:
+                  value:
+                    code: EMAIL_NOT_VERIFIED
+                    message: Email verification required before login.
+                    requestId: 7f3c-8a1b
+                accountPendingDeletion:
+                  value:
+                    code: ACCOUNT_PENDING_DELETION
+                    message: This account is scheduled for deletion. Sign in again to confirm cancellation.
+                    requestId: 7f3c-8a1b
+                    metadata:
+                      deleteAfter: "2027-01-18T08:30:00Z"
         "429":
           $ref: "#/components/responses/RateLimitedError"
 
@@ -145,6 +154,18 @@ paths:
                 code: INVALID_GOOGLE_TOKEN
                 message: Invalid or expired Google ID token.
                 requestId: 7f3c-8a1b
+        "403":
+          description: Account is scheduled for deletion. Prompt the user to cancel via `/auth/cancel-deletion`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: ACCOUNT_PENDING_DELETION
+                message: This account is scheduled for deletion. Sign in again to confirm cancellation.
+                requestId: 7f3c-8a1b
+                metadata:
+                  deleteAfter: "2027-01-18T08:30:00Z"
         "409":
           description: Email is already linked to a different Google account.
           content:
@@ -492,6 +513,94 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/UnauthorizedError"
+
+  /users/me:
+    delete:
+      summary: Request staged account deletion
+      description: >
+        Deactivates the authenticated account for a 30-day grace period, records an
+        `erasure_requests` ledger entry, revokes all refresh tokens immediately, cancels
+        pending outbox notifications, and sends a confirmation email. Requires step-up
+        re-authentication via either `password` or `googleIdToken`. Rate-limited to
+        3 requests per hour per user.
+      operationId: deleteCurrentUser
+      tags:
+        - Account
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeleteAccountRequest"
+      responses:
+        "202":
+          description: Account deletion scheduled for after the grace period.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteAccountResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          description: Missing/inactive JWT or invalid re-authentication credentials.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: A deletion request is already pending for this account.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: DELETION_ALREADY_PENDING
+                message: An account deletion request is already pending for this user.
+                requestId: 7f3c-8a1b
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+
+  /auth/cancel-deletion:
+    post:
+      summary: Cancel a pending account deletion request
+      description: >
+        Reactivates an account that is currently in `PENDING_DELETION` within its grace
+        period and marks the active `erasure_requests` row as `CANCELLED`. Accepts either
+        `email` + `password` or `googleIdToken`. IP rate-limited.
+      operationId: cancelAccountDeletion
+      tags:
+        - Account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CancelDeletionRequest"
+      responses:
+        "200":
+          description: Account deletion cancelled; the user can now sign in normally.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          description: Invalid credentials.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Account is not pending deletion, grace period expired, or purge already in progress.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
 
   /sync/upload:
     post:
@@ -1013,6 +1122,46 @@ components:
           type: string
           example: Passwords do not match.
 
+    DeleteAccountRequest:
+      type: object
+      description: Provide exactly one of `password` or `googleIdToken`.
+      properties:
+        password:
+          type: string
+          maxLength: 256
+        googleIdToken:
+          type: string
+          maxLength: 4096
+
+    DeleteAccountResponse:
+      type: object
+      required:
+        - status
+        - deleteAfter
+      properties:
+        status:
+          type: string
+          example: PENDING_DELETION
+        deleteAfter:
+          type: string
+          format: date-time
+          example: "2027-01-18T08:30:00Z"
+
+    CancelDeletionRequest:
+      type: object
+      description: Provide either `email` + `password`, or `googleIdToken`.
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          maxLength: 256
+        googleIdToken:
+          type: string
+          maxLength: 4096
+
     ErrorResponse:
       type: object
       required:
@@ -1032,6 +1181,10 @@ components:
         requestId:
           type: string
           example: 7f3c-8a1b-4321
+        metadata:
+          type: object
+          additionalProperties: true
+          description: Optional contextual data (e.g. `deleteAfter` on `ACCOUNT_PENDING_DELETION`).
 
     SyncUploadRequest:
       type: object

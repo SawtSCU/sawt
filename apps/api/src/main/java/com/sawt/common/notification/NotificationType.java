@@ -14,7 +14,13 @@ public enum NotificationType {
     EMAIL_VERIFICATION,
 
     /** Password reset message carrying OTP code or reset link for password recovery flows. */
-    PASSWORD_RESET;
+    PASSWORD_RESET,
+
+    /** Notice confirming that an account has been scheduled for deletion after the grace period. */
+    ACCOUNT_DELETION_SCHEDULED,
+
+    /** Final confirmation sent after permanent account erasure has completed. */
+    ACCOUNT_DELETION_COMPLETED;
 
     public String routingKey() {
         return "email." + name().toLowerCase(Locale.ROOT);

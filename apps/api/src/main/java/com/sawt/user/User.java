@@ -1,7 +1,10 @@
 package com.sawt.user;
 
+import com.sawt.user.dto.UserStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
@@ -46,6 +49,15 @@ class User {
 
     @Column(name = "email_verified_at")
     private Instant emailVerifiedAt;
+
+    @Getter(AccessLevel.PACKAGE)
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 32)
+    private UserStatus status = UserStatus.ACTIVE;
+
+    @Getter(AccessLevel.PACKAGE)
+    @Column(name = "delete_after")
+    private Instant deleteAfter;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -107,6 +119,22 @@ class User {
             this.emailVerifiedAt = now;
             this.passwordHash = null;
         }
+    }
+
+    /**
+     * Transitions the account to {@link UserStatus#PENDING_DELETION} with the given grace-period deadline.
+     */
+    void scheduleDeletion(Instant deleteAfter) {
+        this.status = UserStatus.PENDING_DELETION;
+        this.deleteAfter = deleteAfter;
+    }
+
+    /**
+     * Restores the account from {@link UserStatus#PENDING_DELETION} back to {@link UserStatus#ACTIVE}.
+     */
+    void cancelDeletion() {
+        this.status = UserStatus.ACTIVE;
+        this.deleteAfter = null;
     }
 
     /**

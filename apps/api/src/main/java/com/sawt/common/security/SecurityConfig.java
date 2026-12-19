@@ -1,7 +1,9 @@
 package com.sawt.common.security;
 
+import com.sawt.common.audit.AuditService;
 import com.sawt.common.exception.ErrorResponse;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -10,6 +12,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
@@ -35,17 +38,42 @@ public class SecurityConfig {
     private final ErrorResponseWriter errorResponseWriter;
     private final RateLimitFilter rateLimitFilter;
     private final SyncPayloadSizeFilter syncPayloadSizeFilter;
+    private final ActiveUserChecker activeUserChecker;
+    private final RateLimitProperties rateLimitProperties;
+    private final AuditService auditService;
+
+    /**
+     * Exposed for integration tests that need to clear per-user buckets between runs.
+     * Deliberately not registered as a standalone servlet filter via {@code @Component}.
+     */
+    @Bean
+    public PostAuthRateLimitFilter postAuthRateLimitFilter() {
+        return new PostAuthRateLimitFilter(rateLimitProperties, auditService, errorResponseWriter);
+    }
+
+    /** Prevents Spring Boot from registering {@link PostAuthRateLimitFilter} outside the security chain. */
+    @Bean
+    public FilterRegistrationBean<PostAuthRateLimitFilter> postAuthRateLimitFilterRegistration(
+            PostAuthRateLimitFilter filter) {
+        FilterRegistrationBean<PostAuthRateLimitFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
 
     /**
      * Declares the main Spring Security filter chain for incoming HTTP requests.
      */
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        ActiveUserFilter activeUserFilter = new ActiveUserFilter(activeUserChecker, errorResponseWriter);
+        PostAuthRateLimitFilter postAuthRateLimitFilter = postAuthRateLimitFilter();
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(syncPayloadSizeFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(activeUserFilter, BearerTokenAuthenticationFilter.class)
+                .addFilterAfter(postAuthRateLimitFilter, ActiveUserFilter.class)
                 .authorizeHttpRequests(auth -> auth
                         // Public system health checks and OpenAPI / Swagger documentation
                         .requestMatchers(
@@ -63,7 +91,8 @@ public class SecurityConfig {
                                 "/api/v1/auth/verify-email",
                                 "/api/v1/auth/resend-verification",
                                 "/api/v1/auth/forgot-password",
-                                "/api/v1/auth/reset-password")
+                                "/api/v1/auth/reset-password",
+                                "/api/v1/auth/cancel-deletion")
                         .permitAll()
                         .requestMatchers(HttpMethod.GET, "/.well-known/jwks.json")
                         .permitAll()
@@ -71,6 +100,7 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/api/v1/auth/logout",
                                 "/api/v1/me",
+                                "/api/v1/users/me",
                                 "/api/v1/users/me/**",
                                 "/api/v1/sync/upload")
                         .authenticated()

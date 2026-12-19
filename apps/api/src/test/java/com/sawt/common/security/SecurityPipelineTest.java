@@ -5,6 +5,7 @@ import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jwt.SignedJWT;
 import com.sawt.common.exception.ApiException;
+import com.sawt.user.UserService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,7 +55,16 @@ class SecurityPipelineTest {
     @Autowired
     private JwtService jwtService;
 
+    @Autowired
+    private UserService userService;
+
     private MockMvc mockMvc;
+
+    private UUID createActiveUserId() {
+        return userService.createAccountIfNotExists(
+                "Security", "Test", "sec-" + UUID.randomUUID() + "@example.com", "hashed-pw"
+        ).orElseThrow();
+    }
 
     @BeforeEach
     void setUp() {
@@ -107,7 +117,7 @@ class SecurityPipelineTest {
     @Test
     @DisplayName("Protected endpoint with valid Bearer JWT should succeed")
     void protectedEndpointWithValidTokenSucceeds() throws Exception {
-        UUID userId = UUID.randomUUID();
+        UUID userId = createActiveUserId();
         String token = jwtService.issueAccessToken(userId);
 
         mockMvc.perform(get("/api/v1/users/me/test-protected")
@@ -119,7 +129,7 @@ class SecurityPipelineTest {
     @Test
     @DisplayName("Invalid request body should return 400 VALIDATION_FAILED with field details")
     void invalidRequestBodyReturnsValidationFailed() throws Exception {
-        UUID userId = UUID.randomUUID();
+        UUID userId = createActiveUserId();
         String token = jwtService.issueAccessToken(userId);
 
         mockMvc.perform(post("/api/v1/users/me/validate-test")
@@ -135,7 +145,7 @@ class SecurityPipelineTest {
     @Test
     @DisplayName("Custom ApiException on authenticated route should format to flat OpenAPI ErrorResponse")
     void customApiExceptionFormatsProperly() throws Exception {
-        UUID userId = UUID.randomUUID();
+        UUID userId = createActiveUserId();
         String token = jwtService.issueAccessToken(userId);
 
         mockMvc.perform(get("/api/v1/users/me/conflict")
@@ -149,7 +159,7 @@ class SecurityPipelineTest {
     @Test
     @DisplayName("Unlisted route should be denied by default (403 FORBIDDEN)")
     void unlistedRouteIsDeniedByDefault() throws Exception {
-        UUID userId = UUID.randomUUID();
+        UUID userId = createActiveUserId();
         String token = jwtService.issueAccessToken(userId);
 
         mockMvc.perform(get("/api/v1/unlisted-route")
@@ -186,7 +196,7 @@ class SecurityPipelineTest {
     @Test
     @DisplayName("POST /.well-known/jwks.json should be denied by fail-closed security config")
     void jwksPostIsDenied() throws Exception {
-        UUID userId = UUID.randomUUID();
+        UUID userId = createActiveUserId();
         String token = jwtService.issueAccessToken(userId);
 
         mockMvc.perform(post("/.well-known/jwks.json")
