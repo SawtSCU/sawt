@@ -1,0 +1,35 @@
+version: "3"
+
+vars:
+  GRADLEW: '{{if eq OS "windows"}}cmd.exe /c %CD%\\gradlew.bat{{else}}./gradlew{{end}}'
+
+tasks:
+  build:
+    desc: Build the Spring Cloud Gateway
+    dir: "{{.ROOT_DIR}}"
+    cmds:
+      - "{{.GRADLEW}} :apps:gateway:build -x test"
+
+  test:
+    desc: Run gateway tests
+    dir: "{{.ROOT_DIR}}"
+    cmds:
+      - "{{.GRADLEW}} :apps:gateway:test"
+
+  lint:
+    desc: Run gateway checks
+    dir: "{{.ROOT_DIR}}"
+    cmds:
+      - "{{.GRADLEW}} :apps:gateway:check -x test"
+
+  run:
+    desc: Run the gateway locally (needs Redis and apps/api)
+    dir: "{{.ROOT_DIR}}"
+    cmds:
+      - "{{.GRADLEW}} :apps:gateway:bootRun"
+
+  docker:
+    desc: Build the gateway Docker image (sawt-gateway:dev)
+    dir: "{{.ROOT_DIR}}"
+    cmds:
+      - docker build -f apps/gateway/Dockerfile -t sawt-gateway:dev .

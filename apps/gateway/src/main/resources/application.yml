@@ -1,0 +1,126 @@
+server:
+  port: ${GATEWAY_PORT:8090}
+
+spring:
+  application:
+    name: sawt-gateway
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: api-jwks
+              uri: ${API_UPSTREAM_URI:http://localhost:8080}
+              predicates:
+                - Path=/.well-known/jwks.json
+                - Method=GET
+
+            - id: api-auth-rate-limited
+              uri: ${API_UPSTREAM_URI:http://localhost:8080}
+              predicates:
+                - Path=/api/v1/auth/signup,/api/v1/auth/login,/api/v1/auth/google,/api/v1/auth/refresh,/api/v1/auth/forgot-password,/api/v1/auth/resend-verification,/api/v1/auth/cancel-deletion
+                - Method=POST
+              filters:
+                - name: RequestRateLimiter
+                  args:
+                    redis-rate-limiter.replenishRate: ${RATE_LIMIT_AUTH_REPLENISH:1}
+                    redis-rate-limiter.burstCapacity: ${RATE_LIMIT_AUTH_BURST:10}
+                    redis-rate-limiter.requestedTokens: 1
+                    key-resolver: "#{@ipKeyResolver}"
+
+            - id: api-auth-public
+              uri: ${API_UPSTREAM_URI:http://localhost:8080}
+              predicates:
+                - Path=/api/v1/auth/verify-email,/api/v1/auth/reset-password
+                - Method=POST
+
+            - id: api-sync-upload
+              uri: ${API_UPSTREAM_URI:http://localhost:8080}
+              predicates:
+                - Path=/api/v1/sync/upload
+                - Method=POST
+              filters:
+                - name: SyncPayloadSize
+                  args:
+                    maxBytes: ${SYNC_UPLOAD_MAX_BYTES:262144}
+                - name: RequestRateLimiter
+                  args:
+                    redis-rate-limiter.replenishRate: ${RATE_LIMIT_SYNC_REPLENISH:1}
+                    redis-rate-limiter.burstCapacity: ${RATE_LIMIT_SYNC_BURST:60}
+                    redis-rate-limiter.requestedTokens: 1
+                    key-resolver: "#{@userKeyResolver}"
+
+            - id: api-account-delete
+              uri: ${API_UPSTREAM_URI:http://localhost:8080}
+              predicates:
+                - Path=/api/v1/users/me
+                - Method=DELETE
+              filters:
+                - name: RequestRateLimiter
+                  args:
+                    redis-rate-limiter.replenishRate: ${RATE_LIMIT_DELETE_REPLENISH:1}
+                    redis-rate-limiter.burstCapacity: ${RATE_LIMIT_DELETE_BURST:3}
+                    redis-rate-limiter.requestedTokens: 1
+                    key-resolver: "#{@userKeyResolver}"
+
+            - id: api-protected
+              uri: ${API_UPSTREAM_URI:http://localhost:8080}
+              predicates:
+                - Path=/api/v1/auth/logout,/api/v1/me,/api/v1/users/me,/api/v1/users/me/**
+
+            - id: api-docs
+              uri: ${API_UPSTREAM_URI:http://localhost:8080}
+              predicates:
+                - Path=/swagger-ui.html,/swagger-ui/**,/v3/api-docs,/v3/api-docs/**
+
+            - id: model-worker-translation
+              uri: ${MODEL_WORKER_UPSTREAM_URI:http://localhost:8000}
+              predicates:
+                - Path=/api/v1/translation/**
+              filters:
+                - name: RequestRateLimiter
+                  args:
+                    redis-rate-limiter.replenishRate: ${RATE_LIMIT_MODEL_REPLENISH:1}
+                    redis-rate-limiter.burstCapacity: ${RATE_LIMIT_MODEL_BURST:30}
+                    redis-rate-limiter.requestedTokens: 1
+                    key-resolver: "#{@userKeyResolver}"
+
+            - id: model-worker-speech
+              uri: ${MODEL_WORKER_UPSTREAM_URI:http://localhost:8000}
+              predicates:
+                - Path=/api/v1/speech/**
+              filters:
+                - name: RequestRateLimiter
+                  args:
+                    redis-rate-limiter.replenishRate: ${RATE_LIMIT_MODEL_REPLENISH:1}
+                    redis-rate-limiter.burstCapacity: ${RATE_LIMIT_MODEL_BURST:30}
+                    redis-rate-limiter.requestedTokens: 1
+                    key-resolver: "#{@userKeyResolver}"
+
+sawt:
+  gateway:
+    shared-secret: ${GATEWAY_SHARED_SECRET:}
+    trust-forwarded-for: ${GATEWAY_TRUST_FORWARDED_FOR:false}
+    jwt-issuer: ${JWT_ISSUER:sawt-api}
+    jwt-audience: ${JWT_AUDIENCE:sawt-clients}
+    jwks-uri: ${JWKS_URI:http://localhost:8080/.well-known/jwks.json}
+    revocation-enabled: ${GATEWAY_REVOCATION_ENABLED:true}
+    sync-max-bytes: ${SYNC_UPLOAD_MAX_BYTES:262144}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  level:
+    root: INFO
+    com.sawt.gateway: ${LOG_LEVEL_GATEWAY:INFO}
+    org.springframework: WARN
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSS'Z',UTC} %5p [%X{requestId:-system}] [%t] %-40.40logger{39} : %m%n"

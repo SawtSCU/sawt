@@ -49,6 +49,9 @@ rootProject.name = "sawt"
 if (file("apps/api").isDirectory) {
     include(":apps:api")
 }
+if (file("apps/gateway").isDirectory) {
+    include(":apps:gateway")
+}
 if (file("apps/android").isDirectory) {
     include(":apps:android")
 }

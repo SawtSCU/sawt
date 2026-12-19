@@ -7,6 +7,9 @@ includes:
   api:
     taskfile: apps/api/Taskfile.yml
     dir: apps/api
+  gateway:
+    taskfile: apps/gateway/Taskfile.yml
+    dir: apps/gateway
   android:
     taskfile: apps/android/Taskfile.yml
     dir: apps/android
