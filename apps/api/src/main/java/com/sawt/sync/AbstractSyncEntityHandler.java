@@ -15,7 +15,7 @@ import java.util.UUID;
  * Shared Whole-Row LWW, tenancy, singleton, live-cap, and tombstone execution template
  * for all PowerSync-replicated entities.
  */
-abstract class AbstractSyncEntityHandler<E extends SyncedEntity> implements SyncEntityHandler {
+public abstract class AbstractSyncEntityHandler<E extends SyncedEntity> implements SyncEntityHandler {
 
     private final SyncedEntityRepository<E> repository;
     private final LwwResolver lwwResolver;

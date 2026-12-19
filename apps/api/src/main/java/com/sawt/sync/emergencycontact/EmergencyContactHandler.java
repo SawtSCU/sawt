@@ -1,4 +1,7 @@
-package com.sawt.sync;
+package com.sawt.sync.emergencycontact;
+
+import com.sawt.sync.AbstractSyncEntityHandler;
+import com.sawt.sync.LwwResolver;
 
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;

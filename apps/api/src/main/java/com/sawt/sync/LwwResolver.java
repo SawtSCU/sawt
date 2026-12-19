@@ -9,13 +9,16 @@ import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 /**
- * Deterministic whole-row Last-Write-Wins (LWW) comparator and clock-skew guard.
+ * Deterministic whole-row Last-Write-Wins (LWW) comparator and clock-skew
+ * guard.
  * <p>
- * Clamps future timestamps beyond {@code serverNow + 5 minutes} to prevent future-timestamp
- * poisoning, and rejects timestamps older than {@code serverNow - 365 days} with HTTP 400.
+ * Clamps future timestamps beyond {@code serverNow + 5 minutes} to prevent
+ * future-timestamp
+ * poisoning, and rejects timestamps older than {@code serverNow - 365 days}
+ * with HTTP 400.
  */
 @Component
-class LwwResolver {
+public class LwwResolver {
 
     private static final long MAX_FUTURE_MINUTES = 5;
     private static final long MAX_PAST_DAYS = 365;
@@ -31,12 +34,13 @@ class LwwResolver {
             throw new ApiException(
                     HttpStatus.BAD_REQUEST,
                     "VALIDATION_FAILED",
-                    "clientUpdatedAt cannot be more than 1 year in the past."
-            );
+                    "clientUpdatedAt cannot be more than 1 year in the past.");
         }
         Instant maxAllowed = serverNow.plus(MAX_FUTURE_MINUTES, ChronoUnit.MINUTES);
-        Instant clamped = clientUpdatedAt.isAfter(maxAllowed) ? maxAllowed : clientUpdatedAt;
-        // PostgreSQL TIMESTAMPTZ has microsecond precision; truncate nanoseconds so exact replays match DB values
+        Instant clamped = clientUpdatedAt.isAfter(maxAllowed) ? maxAllowed : clientUpdatedAt; // safe guard from skewed
+                                                                                              // clocks
+        // PostgreSQL TIMESTAMPTZ has microsecond precision; truncate nanoseconds so
+        // exact replays match DB values
         return clamped.truncatedTo(ChronoUnit.MICROS);
     }
 

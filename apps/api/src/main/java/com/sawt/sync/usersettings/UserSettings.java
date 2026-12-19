@@ -1,4 +1,6 @@
-package com.sawt.sync;
+package com.sawt.sync.usersettings;
+
+import com.sawt.sync.SyncedEntity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;

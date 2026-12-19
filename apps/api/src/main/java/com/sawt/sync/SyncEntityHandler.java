@@ -6,7 +6,7 @@ import com.sawt.sync.dto.SyncResultStatus;
 import java.time.Instant;
 import java.util.UUID;
 
-interface SyncEntityHandler {
+public interface SyncEntityHandler {
 
     String entityName();
 

@@ -15,7 +15,7 @@ import java.util.UUID;
  */
 @MappedSuperclass
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-abstract class SyncedEntity {
+public abstract class SyncedEntity {
 
     @Id
     @Column(name = "id", nullable = false, updatable = false)
