@@ -39,6 +39,8 @@ sawt-esl test --data ..\ble-collector\sessions
 | `train` | trains on the **training takes only** and saves `models/esl_model.joblib` (config + features + model together, plus the list of takes it was trained on). This file is what the collector loads. |
 | `test` | scores the saved model on the held-out test takes (`reports/test_summary.json`, `test_predictions.csv`); it refuses a model that was trained on any test take |
 | `predict` | classifies any take folders (globs allowed), including new recordings not in `index.csv`; marks each one `[in training set]` or `[unseen]` |
+| `export-mobile` | writes a trained **logreg** bundle as plain JSON (`models/esl_model.mobile.json`) for the Android app's on-device model |
+| `golden` | regenerates the `esl-prep-v1` golden vectors and synthetic demo model in `contracts/golden/esl-prep-v1`; run it after changing preprocessing or features, then run the Android tests |
 | `live-replay` | plays take folders through the **live** recogniser as one continuous stream, with real rest between them, and prints what it detected and when (see below) |
 | `inspect` | `reports/segmentation.png`: where the gesture was detected in every take; check this after each new recording session |
 

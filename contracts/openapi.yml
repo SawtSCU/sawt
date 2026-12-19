@@ -2,8 +2,8 @@ openapi: 3.0.3
 info:
   title: Sawt API
   description: >
-    Specification for Sawt Phase 1: Accounts, Authentication, and Onboarding.
-    Includes rate-limited auth endpoints, token rotation, and onboarding state machine.
+    Specification for the Sawt API: accounts, authentication and onboarding (Phase 1),
+    sync upload (Phase 2), and sign-to-speech translation streamed as Server-Sent Events (Phase 3).
   version: 1.0.0
 servers:
   - url: http://localhost:8080/api/v1
@@ -611,6 +611,74 @@ paths:
               example:
                 code: SYNC_LIMIT_EXCEEDED
                 message: phrase_groups limit of 50 live records exceeded.
+                requestId: 7f3c-8a1b
+
+  /translations:
+    post:
+      summary: Translate one signed sentence and stream text and speech (SSE)
+      description: >
+        Uploads the preprocessed, rest-normalized signal window of one sentence (detected on the
+        phone) and streams the reply as Server-Sent Events. Each frame is
+        `event: <name>` + `data: <JSON>`. Order: exactly one `final_text`, then zero or more
+        `tts_chunk` (increasing `seq`), then `done`. If the translation fails after the stream has
+        started, a single `error` event is sent instead of the remaining events and the stream
+        closes. Signals, text and audio are processed in memory only and never stored or logged;
+        only anonymized latency metrics are kept. Unknown request fields are rejected. At most
+        2 translations per user may be in flight. Clients fall back to the on-device model if
+        `final_text` does not arrive within ~3 s of the end of the sentence.
+      operationId: translateSentence
+      tags:
+        - Translation
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TranslationRequest"
+      responses:
+        "200":
+          description: >
+            Event stream. Event names and their `data` schemas: `final_text` →
+            `TranslationFinalTextEvent`, `tts_chunk` → `TranslationTtsChunkEvent`, `done` →
+            `TranslationDoneEvent`, `error` → `TranslationErrorEvent`.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              example: |
+                event: final_text
+                data: {"text":"عايزة دوا للصداع","gloss":"HEADACHE_MEDICINE","confidence":0.93,"modelVersion":"esl-logreg-2026-12-02","audio":{"encoding":"pcm_s16le","sampleRateHz":16000,"channels":1}}
+
+                event: tts_chunk
+                data: {"seq":0,"audio":"AAABAAIA..."}
+
+                event: done
+                data: {"ttsChunkCount":1}
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "413":
+          description: Request body exceeds 512 KB or the signal window exceeds 17 s.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: TRANSLATION_PAYLOAD_TOO_LARGE
+                message: Signal window exceeds the 17 s maximum.
+                requestId: 7f3c-8a1b
+        "429":
+          description: The user already has 2 translations in flight.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: CONCURRENT_SESSION_LIMIT_EXCEEDED
+                message: At most 2 translations may run at the same time.
                 requestId: 7f3c-8a1b
 
   /.well-known/jwks.json:
@@ -1239,3 +1307,152 @@ components:
         e:
           type: string
           description: Base64url-encoded RSA public exponent
+
+    TranslationRequest:
+      type: object
+      additionalProperties: false
+      description: >
+        One sentence window (about 1 s of rest before the gesture, the gesture, about 1 s after),
+        preprocessed on the phone. Context, location and calibration fields are not accepted.
+        The two streams must cover the same time span (within 0.1 s); the window must be
+        1–17 s long.
+      required:
+        - featureVersion
+        - semg
+        - grid
+      properties:
+        featureVersion:
+          type: string
+          enum:
+            - esl-prep-v1
+          description: >
+            Preprocessing spec the streams follow. `esl-prep-v1`: sEMG band-passed 20–200 Hz
+            (4th-order Butterworth, zero-phase), notched at 50 and 100 Hz, divided per channel by
+            the mean 100 ms moving-RMS envelope of the window's quietest 0.5 s.
+        semg:
+          $ref: "#/components/schemas/SignalStream"
+        grid:
+          $ref: "#/components/schemas/SignalStream"
+
+    SignalStream:
+      type: object
+      additionalProperties: false
+      description: >
+        Row-major float32 little-endian samples, `[rows][channelCount]`, Base64-encoded.
+        For `esl-prep-v1`, `semg` is 500 Hz × 8 channels (filtered, rest-normalized sEMG,
+        channels 1–8) and `grid` is 50 Hz × 23 channels in this order: sEMG envelope ch1–ch8
+        (rest-normalized), XIAO accel_x_g, accel_y_g, accel_z_g, gyro_x_dps, gyro_y_dps,
+        gyro_z_dps, armband accel_x, accel_y, accel_z, gyro_x, gyro_y, gyro_z, pitch, roll, yaw
+        (raw counts centred on 0).
+      required:
+        - sampleRateHz
+        - channelCount
+        - data
+      properties:
+        sampleRateHz:
+          type: integer
+          enum:
+            - 50
+            - 500
+        channelCount:
+          type: integer
+          enum:
+            - 8
+            - 23
+        data:
+          type: string
+          format: byte
+          description: Decoded length must be a multiple of `channelCount × 4` bytes.
+
+    AudioFormat:
+      type: object
+      required:
+        - encoding
+        - sampleRateHz
+        - channels
+      properties:
+        encoding:
+          type: string
+          enum:
+            - pcm_s16le
+        sampleRateHz:
+          type: integer
+          example: 16000
+        channels:
+          type: integer
+          example: 1
+
+    TranslationFinalTextEvent:
+      type: object
+      description: "`final_text` event: the decoded sentence. Sent once, before any audio."
+      required:
+        - text
+        - modelVersion
+        - audio
+      properties:
+        text:
+          type: string
+          description: Egyptian Arabic sentence to display and speak.
+        gloss:
+          type: string
+          nullable: true
+          description: Sign label(s) the model recognized, if the model reports them.
+        confidence:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          nullable: true
+        modelVersion:
+          type: string
+        audio:
+          $ref: "#/components/schemas/AudioFormat"
+
+    TranslationTtsChunkEvent:
+      type: object
+      description: "`tts_chunk` event: about 100 ms of speech, playable as soon as it arrives."
+      required:
+        - seq
+        - audio
+      properties:
+        seq:
+          type: integer
+          minimum: 0
+          description: 0-based, increases by 1 per chunk.
+        audio:
+          type: string
+          format: byte
+          description: Base64 audio in the format given by `final_text.audio`.
+
+    TranslationDoneEvent:
+      type: object
+      description: "`done` event: the stream completed successfully and will close."
+      required:
+        - ttsChunkCount
+      properties:
+        ttsChunkCount:
+          type: integer
+          minimum: 0
+
+    TranslationErrorEvent:
+      type: object
+      description: "`error` event: the translation failed after the stream started; the stream closes."
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          enum:
+            - WORKER_UNAVAILABLE
+            - TRANSLATION_TIMEOUT
+            - TRANSLATION_FAILED
+            - TTS_FAILED
+          description: >
+            `TTS_FAILED` arrives after `final_text`: the text is valid, so the client should speak
+            it with on-device TTS. The other codes mean no text was produced; the client should
+            fall back to the on-device model.
+        message:
+          type: string
+        requestId:
+          type: string

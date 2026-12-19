@@ -22,7 +22,8 @@ class FeatureModel:
         if cfg.model == "rf":
             self.clf = RandomForestClassifier(n_estimators=400, min_samples_leaf=1, random_state=cfg.seed, n_jobs=-1)
         elif cfg.model == "logreg":
-            self.clf = make_pipeline(StandardScaler(), LogisticRegression(C=0.5, max_iter=5000))
+            # alpha = 1/C: the same model as the former C=0.5 (C is deprecated in scikit-learn 1.10)
+            self.clf = make_pipeline(StandardScaler(), LogisticRegression(alpha=2.0, max_iter=5000))
         elif cfg.model == "svm":
             self.clf = make_pipeline(StandardScaler(), CalibratedClassifierCV(SVC(C=3.0), cv=3, ensemble=False))
         else:

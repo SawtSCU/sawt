@@ -17,6 +17,6 @@ tasks:
       - uv run ruff check .
 
   run:
-    desc: Run the gRPC worker locally
+    desc: Run the model worker locally
     cmds:
       - uv run python -m model_worker
