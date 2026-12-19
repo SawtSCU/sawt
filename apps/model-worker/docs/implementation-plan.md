@@ -1,6 +1,6 @@
 # Sawt Streaming Model Worker — Implementation Plan
 
-This plan details the phased rollout of the `< 200 ms` continuous word-by-word WebSocket streaming architecture documented in [docs/backend/v3/design.md](../../../../../docs/backend/v3/design.md) and [decisions-and-flows.md](../../../../../docs/backend/v3/decisions-and-flows.md).
+This plan details the phased rollout of the `< 200 ms` continuous word-by-word WebSocket streaming architecture documented in [docs/backend/v3/design.md](../../../docs/backend/v3/design.md) and [decisions-and-flows.md](../../../docs/backend/v3/decisions-and-flows.md).
 
 ---
 

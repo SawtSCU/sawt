@@ -4,9 +4,9 @@ Internal Binary WebSocket (`stream-v1`) service that translates continuous, prep
 
 ## Documentation & Roadmap
 
-- **[Backend V3 Design & Protocol](../../../../docs/backend/v3/design.md):** Full `< 200 ms` continuous word-by-word Binary WebSocket specification (`stream-v1`), phone-vs-gateway-vs-worker split, binary frame layout, optional async TTS, and `stream_session_metrics` schema.
-- **[Backend V3 Decisions & Flows](../../../../docs/backend/v3/decisions-and-flows.md):** Engineering rationale, alternatives rejected, Mermaid sequence/state diagrams, verification results, and known gaps.
-- **[Backend V3 Checklist](../../../../docs/backend/v3/checklist.md):** Implementation and verification status.
+- **[Backend V3 Design & Protocol](../../docs/backend/v3/design.md):** Full `< 200 ms` continuous word-by-word Binary WebSocket specification (`stream-v1`), phone-vs-gateway-vs-worker split, binary frame layout, optional async TTS, and `stream_session_metrics` schema.
+- **[Backend V3 Decisions & Flows](../../docs/backend/v3/decisions-and-flows.md):** Engineering rationale, alternatives rejected, Mermaid sequence/state diagrams, verification results, and known gaps.
+- **[Backend V3 Checklist](../../docs/backend/v3/checklist.md):** Implementation and verification status.
 - **[Worker Implementation Plan](./docs/implementation-plan.md):** Phased rollout across `apps/model-worker`, thin WebSocket gateway (`apps/api`), ONNX/Triton runtimes, and Android.
 
 ## Responsibility
@@ -106,4 +106,4 @@ docker run --rm -p 8000:8000 sawt-model-worker
 
 ### `WS /internal/v1/translate`
 
-See [docs/backend/v3/design.md](../../../../docs/backend/v3/design.md) for the full `start` → `ready` → binary chunk → `partial` / `final` → optional binary TTS → `end` / `ended` contract.
+See [docs/backend/v3/design.md](../../docs/backend/v3/design.md) for the full `start` → `ready` → binary chunk → `partial` / `final` → optional binary TTS → `end` / `ended` contract.
