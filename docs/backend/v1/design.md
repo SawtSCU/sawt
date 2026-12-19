@@ -1,6 +1,6 @@
 # Backend V1: Design, Package Structure, and ERD (Phase 1)
 
-This document is the structural reference for Sawt's Phase 1 (`V1`) Spring Boot backend (`apps/api`): Vertical Slice package layout, endpoint-to-slice index, Flyway migrations (`V1`–`V9`), and the Phase 1 relational ERD and index specification.
+This document is the structural reference for Sawt's Phase 1 (`V1`) Spring Boot backend (`apps/api`): Vertical Slice package layout, endpoint-to-slice index, Flyway migrations (`V1`–`V8`), and the Phase 1 relational ERD and index specification.
 
 - **Architecture & security decisions, rationale, and flow diagrams (`§1`–`§10`):** [decisions-and-flows.md](decisions-and-flows.md)
 - **Visual design & ERD:** [diagrams.excalidraw](diagrams.excalidraw)
@@ -44,11 +44,10 @@ com.sawt/
 │   ├── OneTimeTokenRepository.java     # Package-private Spring Data JPA repository
 │   └── dto/                            # Slice-specific request/response DTO records
 │
-└── user/                               # Vertical Slice: User Identity & Onboarding
+└── user/                               # Vertical Slice: User Identity & Profile
     ├── UserController.java             # REST endpoints (/api/v1/me, /api/v1/users/me/*)
-    ├── UserService.java                # Public slice API for user lookups & device registration
-    ├── OnboardingService.java          # 4-step setup state machine
-    ├── User.java / UserProfile.java / SetupProgress.java / Device.java
+    ├── UserService.java                # Public slice API for user lookups, profile & device registration
+    ├── User.java / UserProfile.java / Device.java
     ├── *Repository.java                # Package-private Spring Data JPA repositories
     └── dto/                            # Slice-specific request/response DTO records
 ```
@@ -70,14 +69,13 @@ All Phase 1 endpoints are rooted at `/api/v1`. Full request/response JSON schema
 | POST   | `/api/v1/auth/forgot-password`        | `auth` | Request password reset (anti-enumeration)    | Implemented ([§3](decisions-and-flows.md#3-brute-force-protection-rate-limiting-and-anti-enumeration), [§4](decisions-and-flows.md#4-single-use-verification--recovery-tokens-sha-256--row-locking)) |
 | POST   | `/api/v1/auth/reset-password`         | `auth` | Reset password, revoke sessions & auto-login | Implemented ([§4](decisions-and-flows.md#4-single-use-verification--recovery-tokens-sha-256--row-locking)) |
 | POST   | `/api/v1/auth/google`                 | `auth` | Google OIDC mobile login & auto-provisioning | Implemented ([§11](decisions-and-flows.md#11-mobile-google-oidc-authentication--account-linking)) |
-| GET    | `/api/v1/me`                          | `user` | Fetch current user profile & setup progress  | Implemented ([§7](decisions-and-flows.md#7-multi-level-authorization--onboarding-state-machine)) |
+| GET    | `/api/v1/me`                          | `user` | Fetch current user profile & languages       | Implemented ([§7](decisions-and-flows.md#7-multi-level-authorization--onboarding-state-machine)) |
 | PATCH  | `/api/v1/me`                          | `user` | Update personal profile (name, picture)      | Implemented ([§7](decisions-and-flows.md#7-multi-level-authorization--onboarding-state-machine)) |
 | PATCH  | `/api/v1/users/me/onboarding-profile` | `user` | Set/update Arabic, sign, and UI languages    | Implemented ([§7](decisions-and-flows.md#7-multi-level-authorization--onboarding-state-machine)) |
-| PATCH  | `/api/v1/users/me/setup-status`       | `user` | Advance onboarding step (sequential check)   | Implemented ([§7](decisions-and-flows.md#7-multi-level-authorization--onboarding-state-machine)) |
 
 ---
 
-## 3. Relational ERD & Flyway Migrations (`V1`–`V9`)
+## 3. Relational ERD & Flyway Migrations (`V1`–`V8`)
 
 Flyway migrations under `apps/api/src/main/resources/db/migration/` are the single source of truth for the database schema.
 
@@ -90,10 +88,9 @@ Flyway migrations under `apps/api/src/main/resources/db/migration/` are the sing
 | `V3` | [V3__create_devices_table.sql](../../../apps/api/src/main/resources/db/migration/V3__create_devices_table.sql) | `devices` | Registered client devices (`device_id`, `platform`, `push_token`, `last_seen_at`) |
 | `V4` | [V4__create_refresh_tokens_table.sql](../../../apps/api/src/main/resources/db/migration/V4__create_refresh_tokens_table.sql) | `refresh_tokens` | Hashed opaque refresh tokens, `family_id`, `replaced_by_id`, revocation |
 | `V5` | [V5__create_one_time_tokens_table.sql](../../../apps/api/src/main/resources/db/migration/V5__create_one_time_tokens_table.sql) | `one_time_tokens` | Hashed 10-minute single-use email-verification and password-reset tokens |
-| `V6` | [V6__create_setup_progress_table.sql](../../../apps/api/src/main/resources/db/migration/V6__create_setup_progress_table.sql) | `setup_progress` | Sequential 4-step onboarding state (`CONNECTION` → `PHONE_COMPATIBILITY`) |
-| `V7` | [V7__create_audit_log_table.sql](../../../apps/api/src/main/resources/db/migration/V7__create_audit_log_table.sql) | `audit_log` | Security audit events with `ip_address`, `user_agent`, and JSONB `metadata` |
-| `V8` | [V8__create_event_outbox_table.sql](../../../apps/api/src/main/resources/db/migration/V8__create_event_outbox_table.sql) | `event_outbox` | Transactional outbox rows (`PENDING`/`SENT`/`DEAD`) for RabbitMQ relay |
-| `V9` | [V9__create_processed_email_events_table.sql](../../../apps/api/src/main/resources/db/migration/V9__create_processed_email_events_table.sql) | `processed_email_events` | Consumer deduplication table for idempotent email delivery across API instances |
+| `V6` | [V6__create_audit_log_table.sql](../../../apps/api/src/main/resources/db/migration/V6__create_audit_log_table.sql) | `audit_log` | Security audit events with `ip_address`, `user_agent`, and JSONB `metadata` |
+| `V7` | [V7__create_event_outbox_table.sql](../../../apps/api/src/main/resources/db/migration/V7__create_event_outbox_table.sql) | `event_outbox` | Transactional outbox rows (`PENDING`/`SENT`/`DEAD`) for RabbitMQ relay |
+| `V8` | [V8__create_processed_email_events_table.sql](../../../apps/api/src/main/resources/db/migration/V8__create_processed_email_events_table.sql) | `processed_email_events` | Consumer deduplication table for idempotent email delivery across API instances |
 
 ### 3.2 Phase 1 Entity-Relationship Diagram
 
@@ -103,7 +100,6 @@ erDiagram
     users ||--o{ devices : "owns (1:N)"
     users ||--o{ refresh_tokens : "has (1:N)"
     users ||--o{ one_time_tokens : "has (1:N)"
-    users ||--|| setup_progress : "has (1:1)"
     users ||--o{ audit_log : "triggers (1:N)"
     devices ||--o{ refresh_tokens : "issued to (1:N)"
 
@@ -162,16 +158,6 @@ erDiagram
         timestamptz created_at "Issue timestamp"
     }
 
-    setup_progress {
-        uuid user_id PK, FK "PK, FK -> users.id (1:1)"
-        varchar current_step "CONNECTION..PHONE_COMPATIBILITY"
-        timestamptz connection_completed_at "Step 1 timestamp"
-        timestamptz calibration_completed_at "Step 2 timestamp"
-        timestamptz emergency_setup_completed_at "Step 3 timestamp"
-        timestamptz phone_compatibility_completed_at "Step 4 timestamp"
-        timestamptz updated_at "Transition timestamp"
-    }
-
     audit_log {
         bigint id PK "Bigserial Primary Key"
         uuid user_id FK "COMPOSITE IDX: idx_audit_log_user_created"
@@ -221,7 +207,6 @@ erDiagram
 | **`one_time_tokens`** | `pk_one_time_tokens`            | Primary Key       | `id`                         | B-tree                                   | Unique token row identifier                                    |
 |                       | `uq_one_time_tokens_hash`       | Unique Constraint | `token_hash`                 | B-tree (SHA-256)                         | Fast token lookup upon email verification / password reset     |
 |                       | `idx_one_time_tokens_user_type` | Composite Index   | `(user_id, type)`            | B-tree                                   | Invalidation of prior active tokens when user re-requests link |
-| **`setup_progress`**  | `pk_setup_progress`             | Primary Key & FK  | `user_id`                    | References `users(id)` ON DELETE CASCADE | Enforces strict 1:1 relationship with `users`                  |
 | **`audit_log`**       | `pk_audit_log`                  | Primary Key       | `id`                         | Bigserial B-tree                         | Unique sequential log entry identifier                         |
 |                       | `idx_audit_log_user_created`    | Composite Index   | `(user_id, created_at DESC)` | B-tree                                   | Fast chronological retrieval of user activity history          |
 |                       | `idx_audit_log_event_type`      | Index             | `event_type`                 | B-tree                                   | Security monitoring & metric queries (e.g. failed logins)      |
@@ -233,5 +218,5 @@ erDiagram
 ### 3.4 Structural Schema Notes
 
 - **Identity vs. Profile Separation:** `users` holds authentication state only (`email`, `password_hash`, `google_sub`, `email_verified`). Personal attributes and the 3-part language configuration live in `user_profiles` (1:1 via shared PK `user_id`), initialized at signup with a default avatar URL (`https://ui-avatars.com/api/?name={firstName}+{lastName}`).
-- **Cascade Behaviour:** `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, and `setup_progress` use `ON DELETE CASCADE` referencing `users(id)`. `audit_log.user_id` uses `ON DELETE SET NULL` (see [decisions-and-flows.md §9](decisions-and-flows.md#9-dual-transaction-security-auditing-pii-masking--retention)).
+- **Cascade Behaviour:** `user_profiles`, `devices`, `refresh_tokens`, and `one_time_tokens` use `ON DELETE CASCADE` referencing `users(id)`. `audit_log.user_id` uses `ON DELETE SET NULL` (see [decisions-and-flows.md §9](decisions-and-flows.md#9-dual-transaction-security-auditing-pii-masking--retention)).
 - **Token Digest Storage:** Both `refresh_tokens.token_hash` and `one_time_tokens.token_hash` store 64-character hex SHA-256 digests, never raw bearer values (see [decisions-and-flows.md §4](decisions-and-flows.md#4-single-use-verification--recovery-tokens-sha-256--row-locking) & [§5](decisions-and-flows.md#5-hybrid-token--session-architecture-stateless-jwt--rotating-refresh-token-families)).

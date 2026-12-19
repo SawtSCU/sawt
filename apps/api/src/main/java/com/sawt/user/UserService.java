@@ -4,11 +4,8 @@ import com.sawt.common.exception.ApiException;
 import com.sawt.user.dto.DeviceRegistrationCommand;
 import com.sawt.user.dto.GoogleUserProvisionCommand;
 import com.sawt.user.dto.GoogleUserProvisionResult;
-import com.sawt.user.dto.SetupStatusResponse;
-import com.sawt.user.dto.SetupStep;
 import com.sawt.user.dto.UpdateOnboardingProfileRequest;
 import com.sawt.user.dto.UpdateProfileRequest;
-import com.sawt.user.dto.UpdateSetupStatusRequest;
 import com.sawt.user.dto.UserCredentialsView;
 import com.sawt.user.dto.UserProfileResponse;
 import com.sawt.user.dto.UserSummaryDto;
@@ -27,7 +24,7 @@ import java.util.UUID;
 
 /**
  * Public facade of the {@code com.sawt.user} vertical slice.
- * Owns user accounts, profiles, registered devices, and the 4-step onboarding state machine;
+ * Owns user accounts, profiles, and registered devices;
  * other slices (such as {@code com.sawt.auth}) must coordinate through this service rather
  * than accessing user repositories or entities directly.
  */
@@ -37,11 +34,10 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final UserProfileRepository userProfileRepository;
-    private final SetupProgressRepository setupProgressRepository;
     private final DeviceRepository deviceRepository;
 
     /**
-     * Atomically creates a {@code User}, {@code UserProfile}, and initial {@code SetupProgress}
+     * Atomically creates a {@code User} and {@code UserProfile}
      * if the normalized email is not yet registered; returns empty otherwise (anti-enumeration).
      *
      * @param firstName user's given name
@@ -67,7 +63,7 @@ public class UserService {
         userRepository.save(user);
 
         String pictureUrl = buildDefaultAvatarUrl(firstName, lastName);
-        initializeProfileAndSetup(userId, firstName.trim(), lastName.trim(), pictureUrl);
+        initializeProfile(userId, firstName.trim(), lastName.trim(), pictureUrl);
 
         return Optional.of(userId);
     }
@@ -75,7 +71,7 @@ public class UserService {
     /**
      * Resolves an existing Google user by {@code google_sub}, links a matching email account
      * (clearing any unverified password hash to prevent pre-hijacking), or atomically provisions
-     * a new {@code User}, {@code UserProfile}, and initial {@code SetupProgress}.
+     * a new {@code User} and {@code UserProfile}.
      *
      * @param command verified Google identity claims
      * @return provisioning result indicating the user UUID and whether the account was created or linked
@@ -114,7 +110,7 @@ public class UserService {
         String safeLastName = sanitizeNamePart(command.lastName(), "User");
         String safePictureUrl = sanitizePictureUrl(command.pictureUrl(), safeFirstName, safeLastName);
 
-        initializeProfileAndSetup(userId, safeFirstName, safeLastName, safePictureUrl);
+        initializeProfile(userId, safeFirstName, safeLastName, safePictureUrl);
 
         return new GoogleUserProvisionResult(userId, true, false, false);
     }
@@ -190,26 +186,24 @@ public class UserService {
     }
 
     /**
-     * Retrieves aggregated user account summary and active setup progression state.
+     * Retrieves aggregated user account summary.
      */
     @Transactional(readOnly = true)
     public UserSummaryDto getUserSummary(UUID userId) {
         User user = findUserOrThrow(userId);
         UserProfile profile = findProfileOrThrow(userId);
-        SetupStep setupStep = currentSetupStep(userId);
 
         return new UserSummaryDto(
                 user.getId(),
                 profile.getFirstName(),
                 profile.getLastName(),
                 user.getEmail(),
-                profile.getPictureUrl(),
-                setupStep
+                profile.getPictureUrl()
         );
     }
 
     /**
-     * Retrieves detailed profile data and setup step for the specified user.
+     * Retrieves detailed profile data for the specified user.
      */
     @Transactional(readOnly = true)
     public UserProfileResponse getProfile(UUID userId) {
@@ -247,33 +241,6 @@ public class UserService {
     }
 
     /**
-     * Advances the 4-step onboarding state machine ({@code CONNECTION -> CALIBRATION ->
-     * EMERGENCY_SETUP -> PHONE_COMPATIBILITY -> COMPLETED}), rejecting skipped steps.
-     *
-     * @param userId user account UUID
-     * @param request requested step completion payload
-     * @return updated setup progress status response
-     */
-    @Transactional
-    public SetupStatusResponse updateSetupStatus(UUID userId, UpdateSetupStatusRequest request) {
-        SetupProgress progress = setupProgressRepository.findById(userId)
-                .orElseThrow(() -> new IllegalStateException("SetupProgress not found: " + userId));
-
-        progress.completeStep(request.step(), Instant.now());
-        setupProgressRepository.save(progress);
-
-        return new SetupStatusResponse(
-                new SetupStatusResponse.SetupStatusData(
-                        progress.getCurrentStep(),
-                        progress.getConnectionCompletedAt(),
-                        progress.getCalibrationCompletedAt(),
-                        progress.getEmergencySetupCompletedAt(),
-                        progress.getPhoneCompatibilityCompletedAt()
-                )
-        );
-    }
-
-    /**
      * Marks the user's email as verified in the database.
      *
      * @param userId user account UUID
@@ -298,9 +265,8 @@ public class UserService {
         userRepository.save(user);
     }
 
-    private void initializeProfileAndSetup(UUID userId, String firstName, String lastName, String pictureUrl) {
+    private void initializeProfile(UUID userId, String firstName, String lastName, String pictureUrl) {
         userProfileRepository.save(new UserProfile(userId, firstName, lastName, pictureUrl));
-        setupProgressRepository.save(new SetupProgress(userId));
     }
 
     private User findUserOrThrow(UUID userId) {
@@ -313,15 +279,8 @@ public class UserService {
                 .orElseThrow(() -> new IllegalStateException("UserProfile not found: " + userId));
     }
 
-    private SetupStep currentSetupStep(UUID userId) {
-        return setupProgressRepository.findById(userId)
-                .map(SetupProgress::getCurrentStep)
-                .orElse(SetupStep.CONNECTION);
-    }
-
     private UserProfileResponse buildProfileResponse(UUID userId, UserProfile profile) {
         User user = findUserOrThrow(userId);
-        SetupStep setupStep = currentSetupStep(userId);
 
         return new UserProfileResponse(
                 new UserProfileResponse.ProfileData(
@@ -332,8 +291,7 @@ public class UserService {
                         profile.getPictureUrl(),
                         profile.getArabicAudioLanguage(),
                         profile.getSignLanguageDialect(),
-                        profile.getInterfaceLanguage(),
-                        setupStep
+                        profile.getInterfaceLanguage()
                 )
         );
     }

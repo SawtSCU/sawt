@@ -133,8 +133,9 @@ services:
       POWERSYNC_CONFIG_PATH: /config/service.yaml
       PS_SOURCE_URI: postgresql://${POSTGRES_USER:-sawt}:${POSTGRES_PASSWORD:-sawt}@postgres:5432/${POSTGRES_DB:-sawt}
       PS_STORAGE_URI: postgresql://${POWERSYNC_STORAGE_USER:-powersync}:${POWERSYNC_STORAGE_PASSWORD:-powersync}@powersync-storage:5432/${POWERSYNC_STORAGE_DB:-powersync_storage}
-      PS_JWT_KID: ${JWT_KEY_ID:-sawt-hs256-v1}
-      PS_JWT_SECRET_B64URL: ${PS_JWT_SECRET_B64URL:-ZGV2LW9ubHktc3VwZXItc2VjcmV0LWtleS1hdC1sZWFzdC0zMi1ieXRlcy1sb25nIQ}
+      PS_JWKS_URI: ${PS_JWKS_URI:-http://host.docker.internal:8080/.well-known/jwks.json}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:${POWERSYNC_PORT:-8081}:8080"
     depends_on:

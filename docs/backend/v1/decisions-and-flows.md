@@ -361,30 +361,15 @@ If the client could skip `CALIBRATION` or submit steps out of order, the transla
 ### 7.3 Our Decision & Handling Techniques
 
 - **JWT-Derived Identity Scoping (Object-Level):** Endpoints under `/api/v1/me` and `/api/v1/users/me/*` never accept a `userId` in the path or request body; the controller extracts the authenticated `UUID userId` directly from `Jwt.getSubject()`.
-- **Dedicated Java `record` DTOs (Property-Level):** Controllers never bind request JSON to `@Entity` classes (`User`, `UserProfile`, `SetupProgress`). Narrow request records (`UpdateProfileRequest`, `OnboardingProfileRequest`, `UpdateSetupStatusRequest`) expose only user-editable fields with Jakarta Bean Validation (`@NotBlank`, `@Size`, `@Pattern`).
+- **Dedicated Java `record` DTOs (Property-Level):** Controllers never bind request JSON to `@Entity` classes (`User`, `UserProfile`). Narrow request records (`UpdateProfileRequest`, `UpdateOnboardingProfileRequest`) expose only user-editable fields with Jakarta Bean Validation (`@NotBlank`, `@Size`, `@Pattern`).
 - **Separate Language Triplet Storage:** Because Sawt bridges Deaf signers and hearing Arabic speakers, `user_profiles` stores three independent language settings rather than a single locale:
   1. `arabic_audio_language` (e.g., `ar-EG` for spoken output)
   2. `sign_language_dialect` (e.g., `egyptian` for ESL recognition)
   3. `interface_language` (`ar` or `en` for app UI and localized emails)
-- **Server-Enforced Onboarding State Machine (`SetupStep` + `OnboardingService`):**
-  - `setup_progress` is initialized at signup with `current_step = CONNECTION`.
-  - `SetupStep.canComplete(currentStep, completedStep)` verifies that the submitted step matches the exact expected step (`CONNECTION` → `CALIBRATION` → `EMERGENCY_SETUP` → `PHONE_COMPATIBILITY`). Skipping ahead returns `400 Bad Request` (`INVALID_SETUP_STEP_ORDER`); re-submitting an already completed step is handled idempotently.
-
-```mermaid
-stateDiagram-v2
-    direction LR
-    [*] --> CONNECTION : User Signup
-    CONNECTION --> CALIBRATION : PATCH /setup-status<br/>(step = CONNECTION)
-    CALIBRATION --> EMERGENCY_SETUP : PATCH /setup-status<br/>(step = CALIBRATION)
-    EMERGENCY_SETUP --> PHONE_COMPATIBILITY : PATCH /setup-status<br/>(step = EMERGENCY_SETUP)
-    PHONE_COMPATIBILITY --> COMPLETED : PATCH /setup-status<br/>(step = PHONE_COMPATIBILITY)
-    COMPLETED --> [*]
-
-    note right of CALIBRATION
-        Out-of-order jumps (e.g. CONNECTION -> EMERGENCY_SETUP)
-        are rejected by OnboardingService with 400 Bad Request.
-    end note
-```
+- **Hardware Setup Delegated to the Android Client (Decision Update):**
+  - The 4-step setup sequence (`CONNECTION` → `CALIBRATION` → `EMERGENCY_SETUP` → `PHONE_COMPATIBILITY`) is **owned and enforced by the Android mobile app**, not persisted in PostgreSQL (`setup_progress` and `PATCH /api/v1/users/me/setup-status` were removed).
+  - **Rationale:** Bluetooth pairing (`CONNECTION`) and on-device capability benchmarks (`PHONE_COMPATIBILITY`) are per-phone rather than per-account; sEMG `CALIBRATION` runs offline per wearing session; and `EMERGENCY_SETUP` is already synced via `emergency_config` / `emergency_contacts` in Phase 2. Tracking them in a 1:1 `users` table caused cross-device false positives and unnecessary friction for offline-first users.
+  - **Account-Level Enforcement Remains on Backend:** The server continues to enforce account-level requirements such as `users.email_verified` and stores account-level language preferences via `PATCH /api/v1/users/me/onboarding-profile`.
 
 ---
 

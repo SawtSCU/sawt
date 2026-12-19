@@ -146,8 +146,7 @@ class AuthControllerSignupLoginTest {
                 .andExpect(jsonPath("$.data.accessToken").isNotEmpty())
                 .andExpect(jsonPath("$.data.accessTokenExpiresIn").value(900))
                 .andExpect(jsonPath("$.data.user.email").value("login@example.com"))
-                .andExpect(jsonPath("$.data.user.firstName").value("Omar"))
-                .andExpect(jsonPath("$.data.user.setupStatus").value("CONNECTION"));
+                .andExpect(jsonPath("$.data.user.firstName").value("Omar"));
     }
 
     @Test

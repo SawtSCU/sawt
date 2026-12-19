@@ -17,9 +17,4 @@ sync_config:
 client_auth:
   audience:
     - sawt-clients
-  jwks:
-    keys:
-      - kty: oct
-        alg: HS256
-        kid: !env PS_JWT_KID
-        k: !env PS_JWT_SECRET_B64URL
+  jwks_uri: !env PS_JWKS_URI

@@ -20,7 +20,6 @@ import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.util.List;
 import java.util.UUID;
 
 import static org.mockito.Mockito.clearInvocations;
@@ -119,7 +118,6 @@ class BackendV1EndToEndTest {
                                 }
                                 """.formatted(email, password, device1Id)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.user.setupStatus").value("CONNECTION"))
                 .andReturn();
 
         JsonNode login1Json = objectMapper.readTree(login1Result.getResponse().getContentAsString());
@@ -152,42 +150,13 @@ class BackendV1EndToEndTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.signLanguageDialect").value("egyptian"));
 
-        // 5. Complete all 4 setup steps in strict order
-        List<String> orderedSteps = List.of(
-                "CONNECTION",
-                "CALIBRATION",
-                "EMERGENCY_SETUP",
-                "PHONE_COMPATIBILITY"
-        );
-        List<String> expectedNextStep = List.of(
-                "CALIBRATION",
-                "EMERGENCY_SETUP",
-                "PHONE_COMPATIBILITY",
-                "COMPLETED"
-        );
-        for (int i = 0; i < orderedSteps.size(); i++) {
-            String step = orderedSteps.get(i);
-            String nextStep = expectedNextStep.get(i);
-
-            mockMvc.perform(patch("/api/v1/users/me/setup-status")
-                            .header("Authorization", "Bearer " + accessToken1)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("""
-                                    {
-                                      "step": "%s"
-                                    }
-                                    """.formatted(step)))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.currentStep").value(nextStep));
-        }
-
-        // Verify GET /api/v1/me reflects completed setup
+        // Verify GET /api/v1/me reflects updated profile
         mockMvc.perform(get("/api/v1/me")
                         .header("Authorization", "Bearer " + accessToken1))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.setupStatus").value("COMPLETED"));
+                .andExpect(jsonPath("$.data.signLanguageDialect").value("egyptian"));
 
-        // 6. Login on a second session (Device 2)
+        // 5. Login on a second session (Device 2)
         MvcResult login2Result = mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -202,7 +171,6 @@ class BackendV1EndToEndTest {
                                 }
                                 """.formatted(email, password, device2Id)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.user.setupStatus").value("COMPLETED"))
                 .andReturn();
 
         JsonNode login2Json = objectMapper.readTree(login2Result.getResponse().getContentAsString());

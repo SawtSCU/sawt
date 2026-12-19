@@ -305,7 +305,7 @@ Sawt uses a **hybrid deletion model**: `DELETE /api/v1/users/me` immediately loc
 
 | Store / System | User Data Held | Deletion Behavior |
 | :--- | :--- | :--- |
-| **PostgreSQL (user-owned)** | `users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `setup_progress`, `phrase_groups`, `favorite_phrases`, `user_settings`, `emergency_config`, `emergency_contacts` | Hard-deleted via `ON DELETE CASCADE` from `users(id)` when the purge job runs. Safe because all tables are single-user owned (no shared/team/financial records). |
+| **PostgreSQL (user-owned)** | `users`, `user_profiles`, `devices`, `refresh_tokens`, `one_time_tokens`, `phrase_groups`, `favorite_phrases`, `user_settings`, `emergency_config`, `emergency_contacts` | Hard-deleted via `ON DELETE CASCADE` from `users(id)` when the purge job runs. Safe because all tables are single-user owned (no shared/team/financial records). |
 | **PostgreSQL (`audit_log`)** | Security events (`ip_address`, `user_agent`, redacted `metadata`) | `ON DELETE SET NULL` on `user_id`; anonymized rows retained for 90 days until `AuditRetentionJob` purges them. |
 | **PostgreSQL (`event_outbox`)** | Pending verification/reset email payloads | `PENDING` rows marked `DEAD` and `payload` nulled immediately on request and again during purge (`V18` `idx_event_outbox_user_id`). |
 | **PostgreSQL (`erasure_requests`)** | Opaque `user_ref`, `requested_by`, `status`, `steps`, timestamps (zero PII) | **Deletion Ledger** (`V17`, no FK). Survives hard-delete as GDPR proof and is re-applied after any DB backup restore so erased users are never resurrected. |
