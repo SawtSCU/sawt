@@ -10,6 +10,9 @@ public enum AuditEventType {
     LOGOUT,
     PASSWORD_RESET_REQUESTED,
     PASSWORD_RESET_COMPLETED,
+    ACCOUNT_ERASE_REQUESTED,
+    ACCOUNT_ERASE_CANCELLED,
+    ACCOUNT_ERASED,
     RATE_LIMIT_EXCEEDED,
     /** Sentinel default for optional annotation attributes; never persisted. */
     NONE

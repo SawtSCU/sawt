@@ -14,6 +14,8 @@ import java.util.UUID;
  *
  * @param eventId unique identifier of the event, used for deduplication across the pipeline
  * @param schemaVersion integer version of this event payload schema (currently 1)
+ * @param userId optional owning user ID stored on {@code event_outbox.user_id} so pending emails
+ *               can be cancelled on account deletion (null for post-erasure or user-independent mail)
  * @param type semantic notification category determining routing key and template
  * @param to destination recipient address (e.g. email address)
  * @param locale BCP 47 language code or locale string (e.g. "ar", "en") for template localization
@@ -23,6 +25,7 @@ import java.util.UUID;
 public record NotificationRequested(
         UUID eventId,
         int schemaVersion,
+        UUID userId,
         NotificationType type,
         String to,
         String locale,
@@ -46,16 +49,24 @@ public record NotificationRequested(
     }
 
     /**
-     * Convenience factory method initializing a new {@link NotificationRequested} event with
-     * a generated UUID, current schema version, and current timestamp.
-     *
-     * @param type notification category
-     * @param to recipient email address
-     * @param locale preferred language code (falls back to "en" if null/blank)
-     * @param params key-value variables to populate the message template
-     * @return initialized event ready for outbox publication
+     * Convenience factory method initializing a new {@link NotificationRequested} event without
+     * a {@code userId} (e.g. deletion lifecycle emails that must not be cancelled by user cleanup).
      */
     public static NotificationRequested of(
+            NotificationType type,
+            String to,
+            String locale,
+            Map<String, String> params
+    ) {
+        return forUser(null, type, to, locale, params);
+    }
+
+    /**
+     * Convenience factory method initializing a new {@link NotificationRequested} event tagged
+     * with the owning {@code userId} so it can be cancelled if the user requests account deletion.
+     */
+    public static NotificationRequested forUser(
+            UUID userId,
             NotificationType type,
             String to,
             String locale,
@@ -64,6 +75,7 @@ public record NotificationRequested(
         return new NotificationRequested(
                 UUID.randomUUID(),
                 CURRENT_SCHEMA_VERSION,
+                userId,
                 type,
                 to,
                 locale,

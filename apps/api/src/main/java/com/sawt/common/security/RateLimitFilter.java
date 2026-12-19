@@ -45,7 +45,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
             "/api/v1/auth/google",
             "/api/v1/auth/refresh",
             "/api/v1/auth/forgot-password",
-            "/api/v1/auth/resend-verification");
+            "/api/v1/auth/resend-verification",
+            "/api/v1/auth/cancel-deletion");
 
     private final RateLimitProperties properties;
     private final AuditService auditService;

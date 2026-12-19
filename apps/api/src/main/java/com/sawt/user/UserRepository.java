@@ -1,7 +1,11 @@
 package com.sawt.user;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -33,4 +37,24 @@ interface UserRepository extends JpaRepository<User, UUID> {
      * @return optional containing the user if found
      */
     Optional<User> findByGoogleSub(String googleSub);
+
+    /**
+     * Checks whether the given user exists and has {@code status = ACTIVE}.
+     */
+    @Query("select count(u) > 0 from User u where u.id = :userId and u.status = com.sawt.user.dto.UserStatus.ACTIVE")
+    boolean isActive(@Param("userId") UUID userId);
+
+    /**
+     * Locks and returns up to {@code batchSize} user IDs whose grace period has expired.
+     * Uses {@code FOR UPDATE SKIP LOCKED} so concurrent purge workers never claim the same row.
+     */
+    @Query(value = """
+            SELECT id FROM users
+             WHERE status = 'PENDING_DELETION'
+               AND delete_after <= :now
+             ORDER BY delete_after
+             LIMIT :batchSize
+               FOR UPDATE SKIP LOCKED
+            """, nativeQuery = true)
+    List<UUID> lockDuePendingDeletionUserIds(@Param("now") Instant now, @Param("batchSize") int batchSize);
 }

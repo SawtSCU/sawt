@@ -1,0 +1,7 @@
+Hello,
+
+We received a request to delete your Sawt account. Your account has been deactivated and is scheduled for permanent deletion on [(${deleteAfter})].
+
+If you change your mind, simply sign in to the Sawt app before that date and confirm that you want to cancel the deletion request.
+
+If you did not request this deletion, please sign in immediately to cancel it and secure your account.

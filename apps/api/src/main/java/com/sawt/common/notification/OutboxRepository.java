@@ -53,4 +53,19 @@ interface OutboxRepository extends JpaRepository<OutboxEntry, UUID> {
     @Modifying
     @Query("delete from OutboxEntry e where e.status = 'DEAD' and e.createdAt < :cutoff")
     int purgeDead(@Param("cutoff") Instant cutoff);
+
+    /**
+     * Cancels all still-pending outbox entries belonging to the given user by transitioning
+     * them to {@code DEAD} and nulling their JSON payload to remove any pending PII.
+     */
+    @Modifying
+    @Query("""
+            update OutboxEntry e
+               set e.status = 'DEAD',
+                   e.payload = null,
+                   e.lastError = 'Cancelled due to account deletion'
+             where e.userId = :userId
+               and e.status = 'PENDING'
+            """)
+    int cancelPendingForUser(@Param("userId") UUID userId);
 }

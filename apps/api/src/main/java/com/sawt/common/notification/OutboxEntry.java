@@ -39,6 +39,10 @@ class OutboxEntry {
     @Id
     private UUID id;
 
+    @Getter(AccessLevel.PACKAGE)
+    @Column(name = "user_id")
+    private UUID userId;
+
     @Column(name = "event_type", nullable = false, length = 64)
     private String eventType;
 
@@ -73,8 +77,9 @@ class OutboxEntry {
     @Column(name = "sent_at")
     private Instant sentAt;
 
-    private OutboxEntry(UUID id, String eventType, String routingKey, Map<String, Object> payload, Instant now) {
+    private OutboxEntry(UUID id, UUID userId, String eventType, String routingKey, Map<String, Object> payload, Instant now) {
         this.id = id;
+        this.userId = userId;
         this.eventType = eventType;
         this.routingKey = routingKey;
         this.payload = payload;
@@ -85,17 +90,15 @@ class OutboxEntry {
         this.createdAt = now;
     }
 
+    static OutboxEntry pending(UUID id, String eventType, String routingKey, Map<String, Object> payload) {
+        return pending(id, null, eventType, routingKey, payload);
+    }
+
     /**
      * Creates a new pending outbox entry ready to be persisted in the caller transaction.
-     *
-     * @param id event correlation UUID
-     * @param eventType name of the integration event type
-     * @param routingKey broker routing key (e.g. {@code email.email_verification})
-     * @param payload JSON payload map
-     * @return newly initialized pending outbox entry
      */
-    static OutboxEntry pending(UUID id, String eventType, String routingKey, Map<String, Object> payload) {
-        return new OutboxEntry(id, eventType, routingKey, payload, Instant.now());
+    static OutboxEntry pending(UUID id, UUID userId, String eventType, String routingKey, Map<String, Object> payload) {
+        return new OutboxEntry(id, userId, eventType, routingKey, payload, Instant.now());
     }
 
     /**

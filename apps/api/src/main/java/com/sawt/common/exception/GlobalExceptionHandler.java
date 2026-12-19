@@ -30,7 +30,13 @@ public class GlobalExceptionHandler {
         String requestId = RequestIdFilter.getCurrentRequestId();
         log.warn("API Exception [{}]: {} (requestId={})", ex.getCode(), ex.getMessage(), requestId);
 
-        ErrorResponse response = new ErrorResponse(ex.getCode(), ex.getMessage(), ex.getDetails(), requestId);
+        ErrorResponse response = new ErrorResponse(
+                ex.getCode(),
+                ex.getMessage(),
+                ex.getDetails(),
+                requestId,
+                ex.getMetadata()
+        );
         return ResponseEntity.status(ex.getStatus()).body(response);
     }
 

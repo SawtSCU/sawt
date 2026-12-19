@@ -141,6 +141,15 @@ public class TokenService {
     }
 
     /**
+     * Revokes all refresh tokens belonging to the given user (used by password reset and
+     * account erasure pipelines). Idempotent across retries.
+     */
+    @Transactional
+    public void revokeAllForUser(UUID userId) {
+        refreshTokenRepository.revokeAllForUser(userId, Instant.now());
+    }
+
+    /**
      * Revokes either the presented refresh token (single-session logout) or all active
      * refresh tokens belonging to the authenticated user ({@code allDevices = true}).
      */

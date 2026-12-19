@@ -1,11 +1,13 @@
 package com.sawt.user;
 
 import com.sawt.common.exception.ApiException;
+import com.sawt.common.security.ActiveUserChecker;
 import com.sawt.user.dto.DeviceRegistrationCommand;
 import com.sawt.user.dto.GoogleUserProvisionCommand;
 import com.sawt.user.dto.GoogleUserProvisionResult;
 import com.sawt.user.dto.UpdateOnboardingProfileRequest;
 import com.sawt.user.dto.UpdateProfileRequest;
+import com.sawt.user.dto.UserAccountSnapshot;
 import com.sawt.user.dto.UserCredentialsView;
 import com.sawt.user.dto.UserProfileResponse;
 import com.sawt.user.dto.UserSummaryDto;
@@ -18,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,12 +28,12 @@ import java.util.UUID;
 /**
  * Public facade of the {@code com.sawt.user} vertical slice.
  * Owns user accounts, profiles, and registered devices;
- * other slices (such as {@code com.sawt.auth}) must coordinate through this service rather
- * than accessing user repositories or entities directly.
+ * other slices (such as {@code com.sawt.auth} and {@code com.sawt.account}) must coordinate
+ * through this service rather than accessing user repositories or entities directly.
  */
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
-public class UserService {
+public class UserService implements ActiveUserChecker {
 
     private final UserRepository userRepository;
     private final UserProfileRepository userProfileRepository;
@@ -263,6 +266,100 @@ public class UserService {
         User user = findUserOrThrow(userId);
         user.updatePasswordHash(newPasswordHash);
         userRepository.save(user);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isActive(UUID userId) {
+        return userRepository.isActive(userId);
+    }
+
+    /**
+     * Loads a read-only snapshot of the user account (including deletion lifecycle state and
+     * preferred interface language) by user ID.
+     */
+    @Transactional(readOnly = true)
+    public Optional<UserAccountSnapshot> getAccountSnapshot(UUID userId) {
+        return userRepository.findById(userId).map(this::toAccountSnapshot);
+    }
+
+    /**
+     * Loads a read-only snapshot of the user account by normalized email address.
+     */
+    @Transactional(readOnly = true)
+    public Optional<UserAccountSnapshot> findAccountSnapshotByEmail(String rawEmail) {
+        return userRepository.findByEmailIgnoreCase(normalizeEmail(rawEmail))
+                .map(this::toAccountSnapshot);
+    }
+
+    /**
+     * Loads a read-only snapshot of the user account by Google OIDC {@code sub}.
+     */
+    @Transactional(readOnly = true)
+    public Optional<UserAccountSnapshot> findAccountSnapshotByGoogleSub(String googleSub) {
+        return userRepository.findByGoogleSub(googleSub)
+                .map(this::toAccountSnapshot);
+    }
+
+    /**
+     * Marks the user account as {@code PENDING_DELETION} with the given grace-period deadline.
+     */
+    @Transactional
+    public void markPendingDeletion(UUID userId, Instant deleteAfter) {
+        User user = findUserOrThrow(userId);
+        user.scheduleDeletion(deleteAfter);
+        userRepository.saveAndFlush(user);
+    }
+
+    /**
+     * Restores a {@code PENDING_DELETION} user account back to {@code ACTIVE}.
+     */
+    @Transactional
+    public void restoreFromPendingDeletion(UUID userId) {
+        User user = findUserOrThrow(userId);
+        user.cancelDeletion();
+        userRepository.saveAndFlush(user);
+    }
+
+    /**
+     * Locks and returns up to {@code batchSize} user IDs whose deletion grace period has elapsed.
+     */
+    @Transactional
+    public List<UUID> lockDuePendingDeletionUserIds(Instant now, int batchSize) {
+        return userRepository.lockDuePendingDeletionUserIds(now, batchSize);
+    }
+
+    /**
+     * Permanently deletes the {@code users} row if present, cascading across all user-owned
+     * Phase 1 and Phase 2 tables (both live rows and tombstones) and setting {@code audit_log.user_id}
+     * to {@code NULL}. Idempotent if the user has already been deleted.
+     *
+     * @return {@code true} if the row existed and was deleted, {@code false} if already absent
+     */
+    @Transactional
+    public boolean hardDeleteUser(UUID userId) {
+        if (!userRepository.existsById(userId)) {
+            return false;
+        }
+        userRepository.deleteById(userId);
+        userRepository.flush();
+        return true;
+    }
+
+    private UserAccountSnapshot toAccountSnapshot(User user) {
+        String interfaceLanguage = userProfileRepository.findById(user.getId())
+                .map(UserProfile::getInterfaceLanguage)
+                .orElse("en");
+        return new UserAccountSnapshot(
+                user.getId(),
+                user.getEmail(),
+                user.getPasswordHash(),
+                user.getGoogleSub(),
+                user.isEmailVerified(),
+                user.getStatus(),
+                user.getDeleteAfter(),
+                interfaceLanguage
+        );
     }
 
     private void initializeProfile(UUID userId, String firstName, String lastName, String pictureUrl) {
