@@ -44,6 +44,8 @@ server:
 
 sawt:
   auth:
+    links:
+      base-url: ${AUTH_LINK_BASE_URL:https://sawt.app}
     google:
       client-ids: ${GOOGLE_CLIENT_IDS:}
       jwk-set-uri: ${GOOGLE_JWK_SET_URI:https://www.googleapis.com/oauth2/v3/certs}

@@ -86,6 +86,8 @@ class EmailVerificationAndRecoveryTest {
         assertThat(eventCaptor.getValue().to()).isEqualTo(email);
         String verificationToken = eventCaptor.getValue().params().get("token");
         assertThat(verificationToken).isNotBlank();
+        assertThat(eventCaptor.getValue().params().get("actionUrl"))
+                .isEqualTo("https://sawt.app/auth/verify-email?token=" + verificationToken);
 
         // 2. Login before verification -> 403 EMAIL_NOT_VERIFIED
         mockMvc.perform(post("/api/v1/auth/login")
@@ -172,6 +174,8 @@ class EmailVerificationAndRecoveryTest {
         assertThat(eventCaptor.getValue().to()).isEqualTo(email);
         String resetToken = eventCaptor.getValue().params().get("token");
         assertThat(resetToken).isNotBlank();
+        assertThat(eventCaptor.getValue().params().get("actionUrl"))
+                .isEqualTo("https://sawt.app/auth/reset-password?token=" + resetToken);
 
         // 2. Reset password
         mockMvc.perform(post("/api/v1/auth/reset-password")

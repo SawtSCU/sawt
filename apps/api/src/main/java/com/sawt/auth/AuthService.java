@@ -30,6 +30,7 @@ import com.sawt.user.dto.GoogleUserProvisionResult;
 import com.sawt.user.dto.UserCredentialsView;
 import com.sawt.user.dto.UserSummaryDto;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -48,6 +49,7 @@ import java.util.UUID;
  * and password recovery with anti-enumeration responses.
  */
 @Service
+@EnableConfigurationProperties(AuthLinkProperties.class)
 @RequiredArgsConstructor
 public class AuthService {
 
@@ -64,6 +66,7 @@ public class AuthService {
     private final JwtService jwtService;
     private final JwtProperties jwtProperties;
     private final GoogleIdTokenVerifier googleIdTokenVerifier;
+    private final AuthLinkProperties authLinkProperties;
 
     /**
      * Registers a new account if the email is unused and sends a 10-minute verification token.
@@ -326,11 +329,16 @@ public class AuthService {
             NotificationType notificationType
     ) {
         String rawToken = oneTimeTokenService.issueToken(userId, tokenType);
+        String actionPath = switch (notificationType) {
+            case EMAIL_VERIFICATION -> AuthLinkProperties.VERIFY_EMAIL_PATH;
+            case PASSWORD_RESET -> AuthLinkProperties.RESET_PASSWORD_PATH;
+        };
+        String actionUrl = authLinkProperties.buildActionUrl(actionPath, rawToken);
         eventPublisher.publishEvent(NotificationRequested.of(
                 notificationType,
                 email,
                 "ar",
-                Map.of("token", rawToken)
+                Map.of("token", rawToken, "actionUrl", actionUrl)
         ));
     }
 

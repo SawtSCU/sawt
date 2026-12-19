@@ -30,7 +30,8 @@ class EmailNotificationConsumerTest {
         EmailNotificationConsumer consumer = new EmailNotificationConsumer(renderer, sender, repository);
 
         NotificationRequested event = NotificationRequested.of(
-                NotificationType.EMAIL_VERIFICATION, "user@example.com", "en", Map.of("token", "tok-1"));
+                NotificationType.EMAIL_VERIFICATION, "user@example.com", "en",
+                Map.of("token", "tok-1", "actionUrl", "https://sawt.app/auth/verify-email?token=tok-1"));
 
         consumer.handle(event);
         consumer.handle(event);
@@ -49,7 +50,8 @@ class EmailNotificationConsumerTest {
         EmailNotificationConsumer consumer = new EmailNotificationConsumer(renderer, sender, repository);
 
         NotificationRequested event = NotificationRequested.of(
-                NotificationType.EMAIL_VERIFICATION, "user@example.com", "en", Map.of("token", "tok-1"));
+                NotificationType.EMAIL_VERIFICATION, "user@example.com", "en",
+                Map.of("token", "tok-1", "actionUrl", "https://sawt.app/auth/verify-email?token=tok-1"));
 
         assertThatThrownBy(() -> consumer.handle(event))
                 .isInstanceOf(AmqpRejectAndDontRequeueException.class);
@@ -68,7 +70,8 @@ class EmailNotificationConsumerTest {
         EmailNotificationConsumer consumer = new EmailNotificationConsumer(renderer, sender, repository);
 
         NotificationRequested event = NotificationRequested.of(
-                NotificationType.PASSWORD_RESET, "user@example.com", "en", Map.of("token", "tok-2"));
+                NotificationType.PASSWORD_RESET, "user@example.com", "en",
+                Map.of("token", "tok-2", "actionUrl", "https://sawt.app/auth/reset-password?token=tok-2"));
 
         assertThatThrownBy(() -> consumer.handle(event))
                 .isInstanceOf(MailDeliveryException.class);
@@ -88,7 +91,8 @@ class EmailNotificationConsumerTest {
         EmailNotificationConsumer consumer = new EmailNotificationConsumer(renderer, sender, repository);
 
         NotificationRequested event = NotificationRequested.of(
-                NotificationType.EMAIL_VERIFICATION, "user@example.com", "en", Map.of("token", "tok-3"));
+                NotificationType.EMAIL_VERIFICATION, "user@example.com", "en",
+                Map.of("token", "tok-3", "actionUrl", "https://sawt.app/auth/verify-email?token=tok-3"));
 
         assertThatThrownBy(() -> consumer.handle(event))
                 .isInstanceOf(IllegalStateException.class);
