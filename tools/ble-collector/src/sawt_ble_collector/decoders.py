@@ -82,6 +82,7 @@ class ImuStreamDecoder:
         self._last_idx_seen: int | None = None
         self._last_t0_us: int | None = None
         self._tick_us_est: float = float(nominal_tick_us)
+        self._tick_us_initialized: bool = False
         self._prev_frame_idx: int | None = None
         self._prev_frame_t0_us: int | None = None
 
@@ -141,7 +142,11 @@ class ImuStreamDecoder:
             if 0 < d_idx < 10_000 and dt > 0:
                 inst_tick = dt / d_idx
                 if 100.0 <= inst_tick <= 100_000.0:
-                    self._tick_us_est = 0.8 * self._tick_us_est + 0.2 * inst_tick
+                    if not self._tick_us_initialized:
+                        self._tick_us_est = inst_tick
+                        self._tick_us_initialized = True
+                    else:
+                        self._tick_us_est = 0.8 * self._tick_us_est + 0.2 * inst_tick
         self._prev_frame_idx = frame.first_idx
         self._prev_frame_t0_us = unwrapped_t0
 

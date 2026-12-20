@@ -202,7 +202,7 @@ def test_dual_imu_and_semg_simulator_collection(tmp_path: Path) -> None:
         assert "battery_level" not in semg_rows[0]
 
         meta = json.loads(summary.metadata_path.read_text(encoding="utf-8"))
-        assert meta["modality"] == "imu_and_semg_placeholder"
+        assert meta["modality"] == "imu_and_semg"
         assert meta["semg"]["contract_status"] == SEMG_CONTRACT_STATUS
         assert meta["semg_packets_received"] == summary.semg_packets_received
 

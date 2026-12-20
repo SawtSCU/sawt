@@ -137,14 +137,22 @@ class ClockMap:
         *,
         wrap_us: int = 1 << 32,
         bin_us: int = 1_000_000,
+        min_bins_for_slope: int = 5,
+        max_drift_ppm: float = 500.0,
     ) -> None:
         if wrap_us <= 0:
             raise ValueError("wrap_us must be positive")
         if bin_us <= 0:
             raise ValueError("bin_us must be positive")
+        if min_bins_for_slope < 2:
+            raise ValueError("min_bins_for_slope must be >= 2")
+        if max_drift_ppm < 0:
+            raise ValueError("max_drift_ppm must be non-negative")
         self._wrap_us = wrap_us
         self._half_wrap_us = wrap_us // 2
         self._bin_us = bin_us
+        self._min_bins_for_slope = min_bins_for_slope
+        self._max_slope_ns_per_us = max_drift_ppm / 1000.0
 
         self._last_raw_us: int | None = None
         self._wrap_offset_us: int = 0
@@ -159,7 +167,7 @@ class ClockMap:
     @property
     def drift_ppm(self) -> float | None:
         """Estimated device-vs-host clock drift in parts-per-million, or None before fit."""
-        if len(self._bins) < 2:
+        if len(self._bins) < self._min_bins_for_slope:
             return None
         # offset_ns = host_ns - dev_us * 1000.
         # Slope is d(offset_ns)/d(dev_us) in ns/us = 1e-3 s/s -> * 1000 gives ppm.
@@ -200,10 +208,12 @@ class ClockMap:
         n = len(self._bins)
         if n == 0:
             return
-        if n == 1:
-            dev_us, off_ns = next(iter(self._bins.values()))
-            self._ref_dev_us = dev_us
-            self._intercept_ns = float(off_ns)
+        if n < self._min_bins_for_slope:
+            # Short recordings (< 5 s): use the tightest observed minimum offset
+            # with zero slope so BLE delivery jitter cannot overfit a fake drift.
+            best_dev_us, best_off_ns = min(self._bins.values(), key=lambda pair: pair[1])
+            self._ref_dev_us = best_dev_us
+            self._intercept_ns = float(best_off_ns)
             self._slope_ns_per_us = 0.0
             return
 
@@ -218,6 +228,11 @@ class ClockMap:
             return
         sxy = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys))
         slope = sxy / sxx
+        max_slope = self._max_slope_ns_per_us
+        if slope > max_slope:
+            slope = max_slope
+        elif slope < -max_slope:
+            slope = -max_slope
         self._slope_ns_per_us = slope
         self._intercept_ns = mean_y - slope * mean_x
 

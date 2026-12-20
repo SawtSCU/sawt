@@ -226,3 +226,74 @@ def test_1khz_decoder_tracks_arbitrary_hardware_rate() -> None:
 
     assert dec.measured_hz is not None
     assert abs(dec.measured_hz - 208.0) < 1.0
+
+
+def test_clock_map_clamps_drift_and_ignores_slope_on_short_takes() -> None:
+    # Short 3-second take with 15 ms jitter jump between bin 0 and bin 2:
+    # must NOT overfit a huge fake drift slope.
+    short_clock = ClockMap(wrap_us=1 << 32)
+    base_ns = 1_000_000_000_000
+    short_clock.update(0, base_ns + 5_000_000)
+    short_clock.update(1_000_000, base_ns + 1_000_000_000 + 20_000_000)
+    short_clock.update(2_000_000, base_ns + 2_000_000_000 + 25_000_000)
+    assert short_clock.drift_ppm is None
+    # Uses tightest observed offset (5 ms) with zero slope.
+    assert short_clock.to_host_ns(2_000_000) == base_ns + 2_000_000_000 + 5_000_000
+
+    # Long take with extreme 50,000 ppm simulated skew: slope clamped to +500 ppm.
+    clamped = ClockMap(wrap_us=1 << 32, min_bins_for_slope=5, max_drift_ppm=500.0)
+    for sec in range(8):
+        dev_us = sec * 1_000_000
+        host_ns = base_ns + sec * 1_050_000_000  # +50,000 ppm
+        clamped.update(dev_us, host_ns)
+    assert clamped.drift_ppm is not None
+    assert abs(clamped.drift_ppm - 500.0) < 1e-6
+
+
+def test_imu_decoder_snaps_to_833hz_fifo_period_on_second_frame() -> None:
+    dec = ImuStreamDecoder()
+    s = ImuSample(10, 20, 1000, 1, 2, 3)
+
+    f0 = encode_imu_frame(frame_ctr=0, first_idx=0, t0_us=100_000, samples=[s] * 19)
+    f1 = encode_imu_frame(
+        frame_ctr=1, first_idx=19, t0_us=100_000 + 19 * 1200, samples=[s] * 19
+    )
+
+    _, bad0, _ = dec.feed(1_000_000_000, f0)
+    assert bad0 == []
+    samples1, bad1, gap1 = dec.feed(1_000_000_000 + 19 * 1_200_000, f1)
+    assert bad1 == []
+    assert gap1 is not None and not gap1.has_loss
+    assert samples1[1].device_time_us - samples1[0].device_time_us == 1200
+    assert dec.measured_hz is not None
+    assert abs(dec.measured_hz - (1_000_000.0 / 1200.0)) < 0.01
+
+
+def test_metadata_reports_effective_hz_and_imu_loss_pct(tmp_path: Path) -> None:
+    from sawt_ble_collector.storage import SessionWriter
+
+    writer = SessionWriter(
+        output_root=tmp_path,
+        service_uuid=DEFAULT_SERVICE_UUID,
+        characteristic_uuid=DEFAULT_IMU_CHAR_UUID,
+        enable_semg=True,
+        simulated=True,
+    )
+    writer.session_start_utc = "2026-12-20T22:47:35.000000Z"
+    writer.session_end_utc = "2026-12-20T22:47:45.000000Z"
+    writer.packets_received = 7500
+    writer.imu_samples_skipped = 2500
+    writer.imu_samples_lost_in_frames = 0
+    writer.imu_measured_hz = 1000.0
+    writer.semg_packets_received = 5000
+    try:
+        meta = writer.build_metadata()
+    finally:
+        writer.close()
+
+    assert meta["session_duration_s"] == 10.0
+    assert meta["imu_effective_hz"] == 750.0
+    assert meta["imu_loss_pct"] == 25.0
+    assert meta["imu_measured_hz"] == 1000.0
+    assert meta["semg"]["effective_hz"] == 500.0
+

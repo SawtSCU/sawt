@@ -717,10 +717,10 @@ class SessionWriter:
         if self.semg_device_address is not None:
             semg_device_info["address"] = self.semg_device_address
 
-        modality = "imu_and_semg_placeholder" if self.enable_semg else "imu_only"
+        modality = "imu_and_semg" if self.enable_semg else "imu_only"
         modality_note = (
-            "Dual-sensor recording: 6-axis IMU + 8-channel sEMG (placeholder_unverified). "
-            "Real SEMG PRO BLE UUIDs, payload layout, units, and sampling rate are not yet specified."
+            "Dual-sensor recording: 6-axis XIAO-IMU (xiao-imu-v1) + "
+            "8-channel SEMG PRO BT-11 (semg-pro-bt11-v1, 500 Hz sEMG + 50 Hz IMU)."
             if self.enable_semg
             else MODALITY_NOTE
         )
@@ -773,6 +773,31 @@ class SessionWriter:
             meta["imu_usable_payload_bytes"] = self.imu_usable_payload_bytes
         if self.imu_measured_hz is not None:
             meta["imu_measured_hz"] = round(self.imu_measured_hz, 3)
+
+        duration_s: float | None = None
+        if self.session_start_utc and self.session_end_utc:
+            try:
+                t_start = datetime.fromisoformat(
+                    self.session_start_utc.replace("Z", "+00:00")
+                )
+                t_end = datetime.fromisoformat(
+                    self.session_end_utc.replace("Z", "+00:00")
+                )
+                dt = (t_end - t_start).total_seconds()
+                if dt > 0:
+                    duration_s = dt
+            except ValueError:
+                duration_s = None
+
+        if duration_s is not None:
+            meta["session_duration_s"] = round(duration_s, 3)
+            meta["imu_effective_hz"] = round(self.packets_received / duration_s, 3)
+
+        missing_imu = self.imu_samples_skipped + self.imu_samples_lost_in_frames
+        total_imu = self.packets_received + missing_imu
+        if total_imu > 0:
+            meta["imu_loss_pct"] = round((missing_imu / total_imu) * 100.0, 3)
+
         if self.imu_clock_drift_ppm is not None:
             meta["imu_clock_drift_ppm"] = round(self.imu_clock_drift_ppm, 3)
         if self.mtu_size is not None:
@@ -802,6 +827,10 @@ class SessionWriter:
                 "data_file": self.semg_filename,
                 "csv_columns": list(SEMG_CSV_COLUMNS),
             }
+            if duration_s is not None:
+                semg_meta["effective_hz"] = round(
+                    self.semg_packets_received / duration_s, 3
+                )
             if self.semg_mtu_size is not None:
                 semg_meta["mtu_size"] = self.semg_mtu_size
             if self.semg_clock_drift_ppm is not None:
