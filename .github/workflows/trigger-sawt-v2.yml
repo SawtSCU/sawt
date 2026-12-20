@@ -7,15 +7,16 @@ on:
 jobs:
   dispatch:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Dispatch event to sawt‑v2
         uses: peter-evans/repository-dispatch@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          owner: amrelabbasy
-          repo: sawt-v2
+          repository: SawtSCU/sawt-v2
           event-type: sawt-push
-          client_payload: |
+          client-payload: |
             {
               "source_sha": "${{ github.sha }}",
               "source_ref": "${{ github.ref }}"
