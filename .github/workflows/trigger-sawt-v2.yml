@@ -13,7 +13,7 @@ jobs:
       - name: Dispatch event to sawt‑v2
         uses: peter-evans/repository-dispatch@v2
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.DISPATCH_TOKEN }}
           repository: SawtSCU/sawt-v2
           event-type: sawt-push
           client-payload: |
