@@ -1,10 +1,8 @@
 """Built-in Tkinter desktop GUI for the Sawt PC BLE data collector.
 
-Provides a zero-dependency interface to scan for Sawt / XIAO-IMU devices (or
-use the built-in GATT simulator), start/stop recordings, monitor live 6-axis
-IMU readings, and inspect session output paths. With the optional ESL model
-package installed (tools/esl-model), section 4 recognises signs live while
-recording (see inference.py).
+Provides a zero-dependency interface to scan for Sawt / XIAO-IMU and SEMG PRO
+BT-11 devices (or use the built-in GATT simulator), start/stop recordings,
+monitor live 6-axis IMU and 8-channel sEMG readings, and inspect session output.
 """
 
 from __future__ import annotations
@@ -473,10 +471,10 @@ class SawtCollectorApp:
         self.root.title("Sawt PC BLE Collector")
         screen_w = self.root.winfo_screenwidth()
         screen_h = self.root.winfo_screenheight()
-        init_w = min(1060, max(960, screen_w - 80))
-        init_h = min(840, max(720, screen_h - 100))
+        init_w = min(1100, max(960, screen_w - 60))
+        init_h = min(760, max(660, screen_h - 60))
         self.root.geometry(f"{init_w}x{init_h}")
-        self.root.minsize(960, min(740, screen_h - 80))
+        self.root.minsize(920, min(640, screen_h - 80))
 
         self._ui_queue: queue.Queue[UiMessage] = queue.Queue()
         self._devices: list[DiscoveredDevice] = []
@@ -559,17 +557,17 @@ class SawtCollectorApp:
         self.root.after(50, self._poll_queue)
 
     def _build_ui(self) -> None:
-        outer = ttk.Frame(self.root, padding=12)
+        outer = ttk.Frame(self.root, padding=(10, 6))
         outer.pack(fill=tk.BOTH, expand=True)
 
         # 1. Device & Scan frame (Both IMU + SEMG PRO required)
         scan_frame = ttk.LabelFrame(
-            outer, text="1. BLE Devices (IMU + 8-Ch SEMG PRO Required)", padding=10
+            outer, text="1. BLE Devices (IMU + 8-Ch SEMG PRO Required)", padding=6
         )
-        scan_frame.pack(fill=tk.X, pady=(0, 8))
+        scan_frame.pack(fill=tk.X, pady=(0, 4))
 
         row1 = ttk.Frame(scan_frame)
-        row1.pack(fill=tk.X, pady=(0, 6))
+        row1.pack(fill=tk.X, pady=(0, 3))
 
         self.scan_btn = ttk.Button(row1, text="Scan Both", command=self.start_scan)
         self.scan_btn.pack(side=tk.LEFT)
@@ -582,7 +580,7 @@ class SawtCollectorApp:
         self.sim_check.pack(side=tk.LEFT, padx=(12, 0))
 
         row2 = ttk.Frame(scan_frame)
-        row2.pack(fill=tk.X, pady=(0, 4))
+        row2.pack(fill=tk.X, pady=(0, 2))
         ttk.Label(row2, text="IMU Device:", width=14).pack(side=tk.LEFT)
         self.device_combo = ttk.Combobox(
             row2,
@@ -602,11 +600,11 @@ class SawtCollectorApp:
         self.semg_device_combo.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 0))
 
         # 2. Session & Recording frame
-        rec_frame = ttk.LabelFrame(outer, text="2. Session Recording", padding=10)
-        rec_frame.pack(fill=tk.X, pady=(0, 8))
+        rec_frame = ttk.LabelFrame(outer, text="2. Session Recording", padding=6)
+        rec_frame.pack(fill=tk.X, pady=(0, 4))
 
         out_row = ttk.Frame(rec_frame)
-        out_row.pack(fill=tk.X, pady=(0, 6))
+        out_row.pack(fill=tk.X, pady=(0, 3))
         ttk.Label(out_row, text="Output Dir:").pack(side=tk.LEFT)
         self.output_entry = ttk.Entry(out_row, textvariable=self.output_dir_var)
         self.output_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 6))
@@ -616,7 +614,7 @@ class SawtCollectorApp:
         self.browse_btn.pack(side=tk.LEFT)
 
         struct_row = ttk.Frame(rec_frame)
-        struct_row.pack(fill=tk.X, pady=(0, 6))
+        struct_row.pack(fill=tk.X, pady=(0, 3))
         ttk.Label(struct_row, text="Folder Structure:").pack(side=tk.LEFT)
         self.folder_structure_combo = ttk.Combobox(
             struct_row,
@@ -664,12 +662,12 @@ class SawtCollectorApp:
 
         # 2b. Sentence / Signing Label frame (optional, no PII)
         label_frame = ttk.LabelFrame(
-            outer, text="2b. Dataset Prompts, Anonymous Signer & Sentence Label", padding=10
+            outer, text="2b. Dataset Prompts, Anonymous Signer & Sentence Label", padding=6
         )
-        label_frame.pack(fill=tk.X, pady=(0, 8))
+        label_frame.pack(fill=tk.X, pady=(0, 4))
 
         prompt_row = ttk.Frame(label_frame)
-        prompt_row.pack(fill=tk.X, pady=(0, 6))
+        prompt_row.pack(fill=tk.X, pady=(0, 3))
         self.load_prompts_btn = ttk.Button(
             prompt_row, text="Load Prompts...", command=self._browse_prompts
         )
@@ -691,7 +689,7 @@ class SawtCollectorApp:
         self.next_prompt_btn.pack(side=tk.LEFT, padx=(6, 0))
 
         lbl_row1 = ttk.Frame(label_frame)
-        lbl_row1.pack(fill=tk.X, pady=(0, 6))
+        lbl_row1.pack(fill=tk.X, pady=(0, 3))
         ttk.Label(lbl_row1, text="Person #:").pack(side=tk.LEFT)
         self.person_spin = ttk.Spinbox(
             lbl_row1,
@@ -741,15 +739,15 @@ class SawtCollectorApp:
 
         # 3. Side-by-side Live IMU & Live 8-Ch sEMG Telemetry
         live_row = ttk.Frame(outer)
-        live_row.pack(fill=tk.X, pady=(0, 8))
+        live_row.pack(fill=tk.X, pady=(0, 4))
         live_row.columnconfigure(0, weight=1)
         live_row.columnconfigure(1, weight=1)
 
-        live_frame = ttk.LabelFrame(live_row, text="3. Live IMU Readout", padding=10)
+        live_frame = ttk.LabelFrame(live_row, text="3. Live IMU Readout", padding=6)
         live_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
 
         stats_row = ttk.Frame(live_frame)
-        stats_row.pack(fill=tk.X, pady=(0, 6))
+        stats_row.pack(fill=tk.X, pady=(0, 3))
         ttk.Label(stats_row, text="Status:").pack(side=tk.LEFT)
         ttk.Label(stats_row, textvariable=self.status_var, width=14).pack(
             side=tk.LEFT, padx=(4, 8)
@@ -912,11 +910,11 @@ class SawtCollectorApp:
             self._inline_semg_bars.append(bar)
 
         # 4. Collection Activity Log
-        log_frame = ttk.LabelFrame(outer, text="4. Collection Activity Log", padding=8)
-        log_frame.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
+        log_frame = ttk.LabelFrame(outer, text="4. Collection Activity Log", padding=6)
+        log_frame.pack(side=tk.BOTTOM, fill=tk.BOTH, expand=True, pady=(2, 0))
 
         log_hdr = ttk.Frame(log_frame)
-        log_hdr.pack(fill=tk.X, pady=(0, 4))
+        log_hdr.pack(fill=tk.X, pady=(0, 2))
         ttk.Label(
             log_hdr,
             text="Session events, negotiated MTUs, packet counts, and bad-packet warnings:",
@@ -926,7 +924,7 @@ class SawtCollectorApp:
         )
 
         self.log_text = scrolledtext.ScrolledText(
-            log_frame, height=8, state=tk.DISABLED, wrap=tk.WORD
+            log_frame, height=6, state=tk.DISABLED, wrap=tk.WORD
         )
         self.log_text.pack(fill=tk.BOTH, expand=True)
 
