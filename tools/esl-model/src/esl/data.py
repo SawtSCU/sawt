@@ -93,8 +93,14 @@ def load_take(root: str, row: pd.Series) -> Take:
     if len(imu) < 5:
         raise TakeError(f"too little IMU ({len(imu)} packets)")
 
-    semg_t = _semg_sample_times(s)
-    imu_t = imu["host_receive_monotonic_ns"].to_numpy(np.int64) / 1e9
+    if "host_time_est_ns" in s.columns and s["host_time_est_ns"].notna().all():
+        semg_t = s["host_time_est_ns"].to_numpy(np.int64) / 1e9
+    else:
+        semg_t = _semg_sample_times(s)
+    if "host_time_est_ns" in imu.columns and imu["host_time_est_ns"].notna().all():
+        imu_t = imu["host_time_est_ns"].to_numpy(np.int64) / 1e9
+    else:
+        imu_t = imu["host_receive_monotonic_ns"].to_numpy(np.int64) / 1e9
     t0 = min(semg_t[0], imu_t[0])
 
     frame_start = np.r_[True, s["device_timestamp_ms"].to_numpy()[1:] != s["device_timestamp_ms"].to_numpy()[:-1]]

@@ -10,15 +10,15 @@ import pytest
 
 from sawt_ble_collector.ble_client import (
     DiscoveredDevice,
-    collect_from_client,
+    collect_dual_from_clients,
     is_sawt_device,
     is_semg_device,
     scan_devices,
-    scan_semg_devices,
 )
 from sawt_ble_collector.gui import SawtCollectorApp, UiMessage, format_device_label
 from sawt_ble_collector.protocol import (
     DEFAULT_IMU_CHAR_UUID,
+    DEFAULT_SEMG_CHAR_UUID,
     DEFAULT_SEMG_SERVICE_UUID,
     DEFAULT_SERVICE_UUID,
     ImuSample,
@@ -26,7 +26,10 @@ from sawt_ble_collector.protocol import (
     SemgBt11Frame,
     SemgSample,
 )
-from sawt_ble_collector.simulator import SimulatedXiaoImuGattServer
+from sawt_ble_collector.simulator import (
+    SimulatedSemgProGattServer,
+    SimulatedXiaoImuGattServer,
+)
 
 
 def test_format_device_label() -> None:
@@ -72,6 +75,7 @@ def test_generic_device_discovery_sorting_and_filtering(monkeypatch) -> None:
         "2": (_FakeDev("OtherWatch", "00:00:00:00:00:02"), _FakeAdv(None, -55, [])),
         "3": (_FakeDev("Custom-IMU-Node", "00:00:00:00:00:03"), _FakeAdv(None, -70, [])),
         "4": (_FakeDev("CloserPhone", "00:00:00:00:00:04"), _FakeAdv(None, -45, [])),
+        "5": (_FakeDev("BT-11(BLE)", "00:00:00:00:00:05"), _FakeAdv(None, -60, [DEFAULT_SEMG_SERVICE_UUID])),
     }
 
     async def _fake_discover(timeout=5.0, return_adv=True):
@@ -88,32 +92,14 @@ def test_generic_device_discovery_sorting_and_filtering(monkeypatch) -> None:
     assert is_semg_device("SEMG-PRO-Band", ())
     assert not is_semg_device("OtherWatch", ())
 
-    semg_only = asyncio.run(
-        scan_semg_devices(
-            service_uuid=DEFAULT_SEMG_SERVICE_UUID,
-            include_all=True,
-            hide_unnamed=True,
-        )
-    )
-    assert len(semg_only) == 3
-
-    all_sorted = asyncio.run(scan_devices(include_all=True, hide_unnamed=False))
-    assert [d.address for d in all_sorted] == [
+    matched = asyncio.run(scan_devices())
+    assert [d.address for d in matched] == [
         "00:00:00:00:00:03",  # Sawt/IMU match first
-        "00:00:00:00:00:04",  # Named, stronger RSSI (-45)
-        "00:00:00:00:00:02",  # Named, weaker RSSI (-55)
-        "00:00:00:00:00:01",  # Unnamed last
-    ]
-
-    named_only = asyncio.run(scan_devices(include_all=True, hide_unnamed=True))
-    assert [d.address for d in named_only] == [
-        "00:00:00:00:00:03",
-        "00:00:00:00:00:04",
-        "00:00:00:00:00:02",
+        "00:00:00:00:00:05",  # SEMG PRO match second
     ]
 
 
-def test_collect_from_client_invokes_live_callbacks(tmp_path: Path) -> None:
+def test_collect_dual_from_clients_invokes_live_callbacks(tmp_path: Path) -> None:
     samples: list[tuple[ImuSample, str, int]] = []
     malformed: list[str] = []
 
@@ -122,14 +108,21 @@ def test_collect_from_client_invokes_live_callbacks(tmp_path: Path) -> None:
             interval_s=0.015,
             malformed_every_n=2,
             malformed_payload=b"\x01\x02",
-        ) as server:
-            await collect_from_client(
-                server,
+        ) as imu_server, SimulatedSemgProGattServer(
+            interval_s=0.02,
+        ) as semg_server:
+            await collect_dual_from_clients(
+                imu_server,
+                semg_server,
                 output_dir=tmp_path,
-                service_uuid=DEFAULT_SERVICE_UUID,
-                char_uuid=DEFAULT_IMU_CHAR_UUID,
-                device_name=server.name,
-                device_address=server.address,
+                imu_service_uuid=DEFAULT_SERVICE_UUID,
+                imu_char_uuid=DEFAULT_IMU_CHAR_UUID,
+                semg_service_uuid=DEFAULT_SEMG_SERVICE_UUID,
+                semg_char_uuid=DEFAULT_SEMG_CHAR_UUID,
+                imu_device_name=imu_server.name,
+                imu_device_address=imu_server.address,
+                semg_device_name=semg_server.name,
+                semg_device_address=semg_server.address,
                 duration_s=0.12,
                 simulated=True,
                 on_sample=lambda s, u, m: samples.append((s, u, m)),
