@@ -11,12 +11,24 @@ from dataclasses import dataclass
 import struct
 from typing import Literal
 
-# Prototype contract identifier until a versioned spec exists under contracts/ble/.
-CONTRACT_VERSION = "xiao-imu-proto-v0"
+# Contract identifier for the framed XIAO-IMU BLE protocol (contracts/ble/xiao-imu-1khz-v1.md).
+IMU_CONTRACT_VERSION = "xiao-imu-v1"
 
 DEFAULT_DEVICE_NAME_PREFIXES: tuple[str, ...] = ("XIAO-IMU", "Sawt")
 DEFAULT_SERVICE_UUID = "19B10000-E8F2-537E-4F6C-D104768A1214"
-DEFAULT_IMU_CHAR_UUID = "19B10001-E8F2-537E-4F6C-D104768A1214"
+DEFAULT_IMU_CHAR_UUID = "19B10002-E8F2-537E-4F6C-D104768A1214"
+
+# Batched IMU frame header (little-endian, 12 bytes):
+#   [0]    u8   magic     (always 0xA5)
+#   [1]    u8   N         (samples in frame: 1..19; 0 = MTU probe frame)
+#   [2:4]  u16  frame_ctr (increments per frame, wraps at 65536)
+#   [4:8]  u32  first_idx (sample index of sample 0, ticks since subscribe)
+#   [8:12] u32  t0_us     (board micros() at sample 0, wraps every ~71.6 min)
+IMU_FRAME_MAGIC = 0xA5
+IMU_FRAME_HEADER_SIZE_BYTES = 12
+IMU_FRAME_HEADER_STRUCT = struct.Struct("<BBHII")
+IMU_DEFAULT_TICK_US = 1000
+IMU_MIN_RECOMMENDED_BATCH = 14
 
 # Standard BLE Device Information Service (0x180A) Firmware Revision String (0x2A26).
 # Read only if exposed by the connected peripheral; the current XIAO-IMU sketch omits it.
@@ -173,6 +185,140 @@ def encode_imu_packet(sample: ImuSample) -> bytes:
         sample.gyro_y_deci_dps,
         sample.gyro_z_deci_dps,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ImuFrame:
+    """Decoded XIAO-IMU batched notification frame.
+
+    When ``n_samples == 0``, the frame is an on-subscribe MTU probe whose
+    ``raw_length`` reports the link's usable payload (``MTU - 3``) and
+    ``samples`` is empty.
+    """
+
+    n_samples: int
+    frame_ctr: int
+    first_idx: int
+    t0_us: int
+    samples: tuple[ImuSample, ...]
+    raw_length: int
+
+    @property
+    def is_probe(self) -> bool:
+        return self.n_samples == 0
+
+
+def decode_imu_frame(payload: bytes | bytearray | memoryview) -> ImuFrame:
+    """Decode and validate a framed XIAO-IMU payload (12-byte header + 12*N samples).
+
+    Probe frames (``magic == 0xA5`` and ``N == 0``) are returned with
+    ``samples == ()`` and ``raw_length == len(payload)`` rather than raising.
+    """
+    view = memoryview(payload)
+    nbytes = len(view)
+    if nbytes < IMU_FRAME_HEADER_SIZE_BYTES:
+        raise PacketDecodeError(
+            f"Expected >= {IMU_FRAME_HEADER_SIZE_BYTES}-byte IMU frame, "
+            f"received {nbytes} bytes"
+        )
+    magic, n_samples, frame_ctr, first_idx, t0_us = IMU_FRAME_HEADER_STRUCT.unpack_from(
+        view, 0
+    )
+    if magic != IMU_FRAME_MAGIC:
+        raise PacketDecodeError(
+            f"Invalid IMU frame magic: expected 0x{IMU_FRAME_MAGIC:02x}, "
+            f"got 0x{magic:02x}"
+        )
+    if n_samples == 0:
+        return ImuFrame(
+            n_samples=0,
+            frame_ctr=frame_ctr,
+            first_idx=first_idx,
+            t0_us=t0_us,
+            samples=(),
+            raw_length=nbytes,
+        )
+
+    expected_len = IMU_FRAME_HEADER_SIZE_BYTES + IMU_PACKET_SIZE_BYTES * n_samples
+    if nbytes != expected_len:
+        raise PacketDecodeError(
+            f"IMU frame length mismatch for N={n_samples}: "
+            f"expected {expected_len} bytes, received {nbytes} bytes"
+        )
+
+    samples = tuple(
+        ImuSample(
+            accel_x_mg=ax,
+            accel_y_mg=ay,
+            accel_z_mg=az,
+            gyro_x_deci_dps=gx,
+            gyro_y_deci_dps=gy,
+            gyro_z_deci_dps=gz,
+        )
+        for ax, ay, az, gx, gy, gz in IMU_STRUCT.iter_unpack(
+            view[IMU_FRAME_HEADER_SIZE_BYTES:]
+        )
+    )
+    return ImuFrame(
+        n_samples=n_samples,
+        frame_ctr=frame_ctr,
+        first_idx=first_idx,
+        t0_us=t0_us,
+        samples=samples,
+        raw_length=nbytes,
+    )
+
+
+def encode_imu_frame(
+    frame_ctr: int,
+    first_idx: int,
+    t0_us: int,
+    samples: tuple[ImuSample, ...] | list[ImuSample],
+    *,
+    probe_length: int | None = None,
+) -> bytes:
+    """Encode a batched XIAO-IMU frame (or N=0 probe frame when samples is empty)."""
+    n_samples = len(samples)
+    if n_samples > 255:
+        raise ValueError(f"Too many samples in one IMU frame: {n_samples}")
+    if n_samples == 0:
+        total = max(IMU_FRAME_HEADER_SIZE_BYTES, probe_length or IMU_FRAME_HEADER_SIZE_BYTES)
+        buf = bytearray(total)
+        IMU_FRAME_HEADER_STRUCT.pack_into(
+            buf,
+            0,
+            IMU_FRAME_MAGIC,
+            0,
+            frame_ctr & 0xFFFF,
+            first_idx & 0xFFFFFFFF,
+            t0_us & 0xFFFFFFFF,
+        )
+        return bytes(buf)
+
+    buf = bytearray(IMU_FRAME_HEADER_SIZE_BYTES + IMU_PACKET_SIZE_BYTES * n_samples)
+    IMU_FRAME_HEADER_STRUCT.pack_into(
+        buf,
+        0,
+        IMU_FRAME_MAGIC,
+        n_samples,
+        frame_ctr & 0xFFFF,
+        first_idx & 0xFFFFFFFF,
+        t0_us & 0xFFFFFFFF,
+    )
+    offset = IMU_FRAME_HEADER_SIZE_BYTES
+    for sample in samples:
+        IMU_STRUCT.pack_into(
+            buf,
+            offset,
+            sample.accel_x_mg,
+            sample.accel_y_mg,
+            sample.accel_z_mg,
+            sample.gyro_x_deci_dps,
+            sample.gyro_y_deci_dps,
+            sample.gyro_z_deci_dps,
+        )
+        offset += IMU_PACKET_SIZE_BYTES
+    return bytes(buf)
 
 
 @dataclass(frozen=True, slots=True)

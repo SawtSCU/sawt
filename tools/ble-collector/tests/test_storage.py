@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 
 from sawt_ble_collector.protocol import (
-    CONTRACT_VERSION,
     DEFAULT_IMU_CHAR_UUID,
     DEFAULT_SERVICE_UUID,
+    IMU_CONTRACT_VERSION,
     ImuSample,
 )
 from sawt_ble_collector.storage import (
@@ -57,10 +57,10 @@ def test_session_writer_creates_csv_and_metadata(tmp_path: Path) -> None:
     assert rows[1][11:14] == ["-1.500", "2.500", "0.000"]
 
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-    assert metadata["contract_version"] == CONTRACT_VERSION
+    assert metadata["contract_version"] == IMU_CONTRACT_VERSION
     assert metadata["modality"] == "imu_only"
-    assert "host-side BLE notification receive times" in metadata["timing_note"]
-    assert "no device timestamp or sequence number" in metadata["timing_note"]
+    assert "host_time_est_ns" in metadata["timing_note"]
+    assert "frame_ctr" in metadata["timing_note"]
     assert metadata["service_uuid"] == DEFAULT_SERVICE_UUID
     assert metadata["characteristic_uuid"] == DEFAULT_IMU_CHAR_UUID
     assert metadata["device"] == {"name": "XIAO-IMU", "address": "AA:BB:CC:DD:EE:FF"}
@@ -70,8 +70,8 @@ def test_session_writer_creates_csv_and_metadata(tmp_path: Path) -> None:
     assert metadata["packets_received"] == 1
     assert metadata["malformed_packets_dropped"] == 1
     assert metadata["signing_label"] is None
-    assert metadata["payload_format"]["device_timestamp_present"] is False
-    assert metadata["payload_format"]["sequence_number_present"] is False
+    assert metadata["payload_format"]["device_timestamp_present"] is True
+    assert metadata["payload_format"]["sequence_number_present"] is True
 
     # Confirm no direct participant identifier fields are stored.
     for forbidden_key in ("participant", "participant_name", "signer", "user_name", "email"):

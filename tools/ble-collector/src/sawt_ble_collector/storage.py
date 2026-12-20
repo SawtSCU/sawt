@@ -17,7 +17,8 @@ import uuid
 
 from sawt_ble_collector.protocol import (
     BadPacketRecord,
-    CONTRACT_VERSION,
+    IMU_CONTRACT_VERSION,
+    IMU_FRAME_HEADER_SIZE_BYTES,
     IMU_PACKET_SIZE_BYTES,
     ImuSample,
     SEMG_BT11_FRAME_SIZE_BYTES,
@@ -77,6 +78,7 @@ SEMG_CSV_COLUMNS: tuple[str, ...] = (
     "pitch",
     "roll",
     "yaw",
+    "host_time_est_ns",
 )
 
 INDEX_COLUMNS: tuple[str, ...] = (
@@ -112,6 +114,10 @@ CSV_COLUMNS: tuple[str, ...] = (
     "gyro_x_dps",
     "gyro_y_dps",
     "gyro_z_dps",
+    "frame_ctr",
+    "sample_index",
+    "device_time_us",
+    "host_time_est_ns",
 )
 
 MODALITY_NOTE = (
@@ -119,10 +125,9 @@ MODALITY_NOTE = (
     "sEMG BLE format is not yet specified and is not collected."
 )
 TIMING_NOTE = (
-    "Timestamps (host_receive_utc, host_receive_monotonic_ns) are host-side BLE "
-    "notification receive times, NOT sensor sample times. Current firmware packets "
-    "contain no device timestamp or sequence number; exact sample timing and "
-    "packet loss cannot be determined."
+    "IMU uses batched framed notifications with board micros() timestamps and "
+    "dual frame_ctr / sample_index counters. host_time_est_ns maps both IMU and "
+    "BT-11 sEMG onto the PC monotonic clock via 1 s min-offset linear fit."
 )
 
 
@@ -477,7 +482,7 @@ class SessionWriter:
         device_name: str | None = None,
         device_address: str | None = None,
         firmware_version: str | None = None,
-        contract_version: str = CONTRACT_VERSION,
+        contract_version: str = IMU_CONTRACT_VERSION,
         simulated: bool = False,
         signing_label: SigningLabel | None = None,
         sample_name: str | None = None,
@@ -491,7 +496,7 @@ class SessionWriter:
         semg_firmware_version: str | None = None,
         mtu_size: int | None = None,
         semg_mtu_size: int | None = None,
-        flush_every: int = 100,
+        flush_every: int = 1000,
     ) -> None:
         if quality_status not in ("pending", "valid", "discarded"):
             raise ValueError("quality_status must be 'pending', 'valid', or 'discarded'")
@@ -551,6 +556,15 @@ class SessionWriter:
         self.malformed_packets_dropped = 0
         self.semg_packets_received = 0
         self.semg_malformed_packets_dropped = 0
+        self.imu_frames_received = 0
+        self.imu_frames_lost = 0
+        self.imu_samples_skipped = 0
+        self.imu_samples_lost_in_frames = 0
+        self.imu_usable_payload_bytes: int | None = None
+        self.imu_measured_hz: float | None = None
+        self.imu_clock_drift_ppm: float | None = None
+        self.semg_clock_drift_ppm: float | None = None
+        self.queue_peak_depth: int = 0
         self._closed = False
 
         self._csv_file: TextIO = self.csv_path.open("w", encoding="utf-8", newline="")
@@ -577,8 +591,12 @@ class SessionWriter:
         *,
         host_receive_utc: str,
         host_receive_monotonic_ns: int,
+        frame_ctr: int | None = None,
+        sample_index: int | None = None,
+        device_time_us: int | None = None,
+        host_time_est_ns: int | None = None,
     ) -> None:
-        """Append one decoded IMU packet with its host-side receive timestamps."""
+        """Append one decoded IMU packet with its host-side and optional device timestamps."""
         if self._closed:
             raise RuntimeError("Cannot write to a closed SessionWriter")
 
@@ -598,6 +616,10 @@ class SessionWriter:
                 f"{sample.gyro_x_dps:.3f}",
                 f"{sample.gyro_y_dps:.3f}",
                 f"{sample.gyro_z_dps:.3f}",
+                "" if frame_ctr is None else frame_ctr,
+                "" if sample_index is None else sample_index,
+                "" if device_time_us is None else device_time_us,
+                "" if host_time_est_ns is None else host_time_est_ns,
             )
         )
         self.packets_received += 1
@@ -618,6 +640,7 @@ class SessionWriter:
         accel_xyz: tuple[int, int, int] | None = None,
         gyro_xyz: tuple[int, int, int] | None = None,
         angles_pry: tuple[int, int, int] | None = None,
+        host_time_est_ns: int | None = None,
     ) -> None:
         """Append one decoded 8-channel sEMG sample with host receive and BT-11 frame fields."""
         if self._closed:
@@ -643,6 +666,7 @@ class SessionWriter:
                 pitch,
                 roll,
                 yaw,
+                "" if host_time_est_ns is None else host_time_est_ns,
             )
         )
         self.semg_packets_received += 1
@@ -722,6 +746,7 @@ class SessionWriter:
             ),
             "payload_format": {
                 "size_bytes": IMU_PACKET_SIZE_BYTES,
+                "header_bytes": IMU_FRAME_HEADER_SIZE_BYTES,
                 "endianness": "little",
                 "struct_format": "<6h",
                 "fields": [
@@ -732,13 +757,24 @@ class SessionWriter:
                     {"name": "gyro_y_deci_dps", "type": "int16", "unit": "0.1 deg/s"},
                     {"name": "gyro_z_deci_dps", "type": "int16", "unit": "0.1 deg/s"},
                 ],
-                "device_timestamp_present": False,
-                "sequence_number_present": False,
+                "device_timestamp_present": True,
+                "sequence_number_present": True,
             },
             "data_file": self.data_filename,
             "csv_columns": list(CSV_COLUMNS),
+            "imu_frames_received": self.imu_frames_received,
+            "imu_frames_lost": self.imu_frames_lost,
+            "imu_samples_skipped": self.imu_samples_skipped,
+            "imu_samples_lost_in_frames": self.imu_samples_lost_in_frames,
+            "queue_peak_depth": self.queue_peak_depth,
         }
 
+        if self.imu_usable_payload_bytes is not None:
+            meta["imu_usable_payload_bytes"] = self.imu_usable_payload_bytes
+        if self.imu_measured_hz is not None:
+            meta["imu_measured_hz"] = round(self.imu_measured_hz, 3)
+        if self.imu_clock_drift_ppm is not None:
+            meta["imu_clock_drift_ppm"] = round(self.imu_clock_drift_ppm, 3)
         if self.mtu_size is not None:
             meta["mtu_size"] = self.mtu_size
         if self.bad_packets_path is not None:
@@ -768,6 +804,8 @@ class SessionWriter:
             }
             if self.semg_mtu_size is not None:
                 semg_meta["mtu_size"] = self.semg_mtu_size
+            if self.semg_clock_drift_ppm is not None:
+                semg_meta["clock_drift_ppm"] = round(self.semg_clock_drift_ppm, 3)
             meta["semg"] = semg_meta
             meta["semg_file"] = self.semg_filename
             meta["semg_packets_received"] = self.semg_packets_received

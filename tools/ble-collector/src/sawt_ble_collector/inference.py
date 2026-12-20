@@ -102,18 +102,23 @@ class LiveInference:
         self.live_config = self._recognizer.live
         self._on_event = on_event
         self._step_s = step_s
-        self._pending: collections.deque = collections.deque()  # append/popleft are thread-safe
+        self._pending: collections.deque = collections.deque(maxlen=4096)  # bounded, drop-oldest on stall
+        self.dropped_events: int = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.last_error: str | None = None
 
     # ---- producer side (BLE thread) ------------------------------------------------------------
     def feed_imu(self, sample: ImuSample, host_monotonic_ns: int) -> None:
+        if len(self._pending) == self._pending.maxlen:
+            self.dropped_events += 1
         self._pending.append(("imu", host_monotonic_ns, imu_values(sample)))
 
     def feed_semg_frame(self, frame: SemgBt11Frame, host_monotonic_ns: int) -> None:
         samples, armband = semg_frame_arrays(frame)
         if samples:
+            if len(self._pending) == self._pending.maxlen:
+                self.dropped_events += 1
             self._pending.append(("semg", host_monotonic_ns, (frame.timestamp_ms, samples, armband)))
 
     # ---- worker --------------------------------------------------------------------------------

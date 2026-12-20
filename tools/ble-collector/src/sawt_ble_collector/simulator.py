@@ -13,6 +13,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import math
+from typing import Literal
 
 from sawt_ble_collector.protocol import (
     DEFAULT_IMU_CHAR_UUID,
@@ -20,12 +21,15 @@ from sawt_ble_collector.protocol import (
     DEFAULT_SEMG_SERVICE_UUID,
     DEFAULT_SERVICE_UUID,
     FIRMWARE_REVISION_CHAR_UUID,
+    IMU_FRAME_HEADER_SIZE_BYTES,
+    IMU_PACKET_SIZE_BYTES,
     ImuSample,
     SEMG_BT11_PAYLOAD_LENGTH,
     SEMG_BT11_SAMPLES_PER_FRAME,
     SEMG_CHANNEL_COUNT,
     SemgBt11Frame,
     SemgSample,
+    encode_imu_frame,
     encode_imu_packet,
     encode_semg_bt11_frame,
 )
@@ -76,15 +80,8 @@ class SimulatedServiceCollection:
         return None
 
 
-def synthesize_xiao_imu_packet(tick: int) -> bytes:
-    """Generate a synthetic 12-byte packet using the ArduinoBLE sketch's scaling.
-
-    Mimics a resting XIAO nRF52840 Sense (LSM6DS3 at +/-2 g and +/-2000 dps)
-    with gentle sinusoidal motion, applying the exact integer scaling from the
-    firmware sketch:
-      accel_mg = int(raw_a * 61 / 1000)
-      gyro_deci_dps = int(raw_g * 7 / 10)
-    """
+def synthesize_xiao_imu_sample(tick: int) -> ImuSample:
+    """Generate one synthetic 6-axis ImuSample using the XIAO sketch's scaling."""
     phase = tick * 0.25
     # Raw LSM6DS3 counts (0.061 mg/LSB -> ~16393 counts ~= 1000 mg)
     raw_ax = int(round(1200 * math.sin(phase)))
@@ -97,7 +94,7 @@ def synthesize_xiao_imu_packet(tick: int) -> bytes:
     raw_gz = int(round(60 * math.sin(phase * 0.5)))
 
     # Match C integer truncation toward zero: int(a * 61 / 1000), int(g * 7 / 10)
-    sample = ImuSample(
+    return ImuSample(
         accel_x_mg=int(raw_ax * 61 / 1000),
         accel_y_mg=int(raw_ay * 61 / 1000),
         accel_z_mg=int(raw_az * 61 / 1000),
@@ -105,7 +102,25 @@ def synthesize_xiao_imu_packet(tick: int) -> bytes:
         gyro_y_deci_dps=int(raw_gy * 7 / 10),
         gyro_z_deci_dps=int(raw_gz * 7 / 10),
     )
-    return encode_imu_packet(sample)
+
+
+def synthesize_xiao_imu_packet(tick: int) -> bytes:
+    """Generate a synthetic legacy 12-byte packet using the ArduinoBLE sketch's scaling."""
+    return encode_imu_packet(synthesize_xiao_imu_sample(tick))
+
+
+def synthesize_xiao_imu_frame(
+    *,
+    frame_ctr: int,
+    first_idx: int,
+    t0_us: int,
+    batch_size: int = 19,
+) -> bytes:
+    """Generate a synthetic framed XIAO-IMU notification (12 + 12*N bytes)."""
+    samples = tuple(
+        synthesize_xiao_imu_sample(first_idx + i) for i in range(batch_size)
+    )
+    return encode_imu_frame(frame_ctr, first_idx, t0_us, samples)
 
 
 class SimulatedXiaoImuGattServer:
@@ -118,12 +133,23 @@ class SimulatedXiaoImuGattServer:
         address: str = SIMULATED_DEVICE_ADDRESS,
         service_uuid: str = DEFAULT_SERVICE_UUID,
         char_uuid: str = DEFAULT_IMU_CHAR_UUID,
-        interval_s: float = 0.1,
+        sample_rate_hz: float = 1000.0,
+        batch_size: int = 19,
+        mtu_size: int = 247,
+        interval_s: float | None = None,
         firmware_revision: str | None = None,
         malformed_every_n: int | None = None,
         malformed_payload: bytes = b"\x01\x02\x03\x04\x05",
+        drop_frame_every_n: int | None = None,
+        skip_ticks_every_n: int | None = None,
+        skip_ticks_count: int = 3,
+        clock_drift_ppm: float = 0.0,
     ) -> None:
-        if interval_s <= 0:
+        if sample_rate_hz <= 0:
+            raise ValueError("sample_rate_hz must be positive")
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
+        if interval_s is not None and interval_s <= 0:
             raise ValueError("interval_s must be positive")
         if malformed_every_n is not None and malformed_every_n <= 0:
             raise ValueError("malformed_every_n must be positive when set")
@@ -132,14 +158,25 @@ class SimulatedXiaoImuGattServer:
         self.address = address
         self.service_uuid = service_uuid
         self.char_uuid = char_uuid
-        self.interval_s = interval_s
+        self.sample_rate_hz = sample_rate_hz
+        self.batch_size = batch_size
+        self.mtu_size = mtu_size
+        self.interval_s = (
+            interval_s if interval_s is not None else batch_size / sample_rate_hz
+        )
         self.firmware_revision = firmware_revision
         self.malformed_every_n = malformed_every_n
         self.malformed_payload = malformed_payload
+        self.drop_frame_every_n = drop_frame_every_n
+        self.skip_ticks_every_n = skip_ticks_every_n
+        self.skip_ticks_count = max(1, skip_ticks_count)
+        self.clock_drift_ppm = clock_drift_ppm
 
         self._connected = False
         self._tick = 0
-        self._latest_value = synthesize_xiao_imu_packet(0)
+        self._latest_value = synthesize_xiao_imu_frame(
+            frame_ctr=0, first_idx=0, t0_us=0, batch_size=batch_size
+        )
         self._notify_task: asyncio.Task[None] | None = None
         self._services = self._build_services()
 
@@ -243,18 +280,53 @@ class SimulatedXiaoImuGattServer:
         char: SimulatedGattCharacteristic,
         callback: NotifyCallback,
     ) -> None:
+        # Emit N=0 probe frame on subscribe and reset counters.
+        usable_payload = max(IMU_FRAME_HEADER_SIZE_BYTES, min(244, self.mtu_size - 3))
+        max_n = max(1, (usable_payload - IMU_FRAME_HEADER_SIZE_BYTES) // IMU_PACKET_SIZE_BYTES)
+        effective_n = min(self.batch_size, max_n)
+        probe = encode_imu_frame(0, 0, 0, (), probe_length=usable_payload)
+        callback(char, bytearray(probe))
+
+        frame_ctr = 0
+        sample_idx = 0
+        tick_us = 1_000_000.0 / self.sample_rate_hz
+        drift_scale = 1.0 + self.clock_drift_ppm * 1e-6
+
         while self._connected:
             self._tick += 1
             if (
                 self.malformed_every_n is not None
                 and self._tick % self.malformed_every_n == 0
             ):
-                payload = bytearray(self.malformed_payload)
-            else:
-                self._latest_value = synthesize_xiao_imu_packet(self._tick)
-                payload = bytearray(self._latest_value)
+                callback(char, bytearray(self.malformed_payload))
+                await asyncio.sleep(self.interval_s)
+                continue
 
-            callback(char, payload)
+            if (
+                self.skip_ticks_every_n is not None
+                and self._tick > 1
+                and self._tick % self.skip_ticks_every_n == 0
+            ):
+                sample_idx = (sample_idx + self.skip_ticks_count) & 0xFFFFFFFF
+
+            t0_us = int(round(sample_idx * tick_us * drift_scale)) & 0xFFFFFFFF
+            self._latest_value = synthesize_xiao_imu_frame(
+                frame_ctr=frame_ctr,
+                first_idx=sample_idx,
+                t0_us=t0_us,
+                batch_size=effective_n,
+            )
+
+            drop_this = (
+                self.drop_frame_every_n is not None
+                and self._tick > 1
+                and self._tick % self.drop_frame_every_n == 0
+            )
+            if not drop_this:
+                callback(char, bytearray(self._latest_value))
+
+            frame_ctr = (frame_ctr + 1) & 0xFFFF
+            sample_idx = (sample_idx + effective_n) & 0xFFFFFFFF
             await asyncio.sleep(self.interval_s)
 
 
@@ -301,6 +373,7 @@ class SimulatedSemgProGattServer(SimulatedXiaoImuGattServer):
             address=address,
             service_uuid=service_uuid,
             char_uuid=char_uuid,
+            mtu_size=23,
             interval_s=interval_s,
             firmware_revision=firmware_revision,
             malformed_every_n=malformed_every_n,

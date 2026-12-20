@@ -8,19 +8,18 @@ import json
 import logging
 from pathlib import Path
 
-from sawt_ble_collector.ble_client import (
-    collect_dual_from_clients,
-    collect_from_client,
-)
+from sawt_ble_collector.ble_client import collect_dual_from_clients
 from sawt_ble_collector.protocol import (
     DEFAULT_IMU_CHAR_UUID,
     DEFAULT_SEMG_CHAR_UUID,
     DEFAULT_SEMG_SERVICE_UUID,
     DEFAULT_SERVICE_UUID,
     SEMG_CONTRACT_STATUS,
+    decode_imu_frame,
     decode_imu_packet,
     decode_semg_bt11_frame,
     decode_semg_payload,
+    encode_imu_frame,
 )
 from sawt_ble_collector.simulator import (
     SimulatedSemgProGattServer,
@@ -33,19 +32,27 @@ from sawt_ble_collector.storage import SigningLabel
 
 def test_simulator_read_and_notify_collection(tmp_path: Path) -> None:
     async def _run() -> None:
-        async with SimulatedXiaoImuGattServer(interval_s=0.02) as server:
+        async with SimulatedXiaoImuGattServer(interval_s=0.02) as server, (
+            SimulatedSemgProGattServer(interval_s=0.02)
+        ) as semg_server:
             # Verify BLERead support on the IMU characteristic.
             raw = await server.read_gatt_char(DEFAULT_IMU_CHAR_UUID)
-            sample = decode_imu_packet(raw)
-            assert 800 <= sample.accel_z_mg <= 1200
+            frame = decode_imu_frame(raw)
+            assert frame.n_samples >= 1
+            assert 800 <= frame.samples[0].accel_z_mg <= 1200
 
-            summary = await collect_from_client(
+            summary = await collect_dual_from_clients(
                 server,
+                semg_server,
                 output_dir=tmp_path,
-                service_uuid=DEFAULT_SERVICE_UUID,
-                char_uuid=DEFAULT_IMU_CHAR_UUID,
-                device_name=server.name,
-                device_address=server.address,
+                imu_service_uuid=DEFAULT_SERVICE_UUID,
+                imu_char_uuid=DEFAULT_IMU_CHAR_UUID,
+                semg_service_uuid=DEFAULT_SEMG_SERVICE_UUID,
+                semg_char_uuid=DEFAULT_SEMG_CHAR_UUID,
+                imu_device_name=server.name,
+                imu_device_address=server.address,
+                semg_device_name=semg_server.name,
+                semg_device_address=semg_server.address,
                 duration_s=0.15,
                 simulated=True,
             )
@@ -60,7 +67,6 @@ def test_simulator_read_and_notify_collection(tmp_path: Path) -> None:
 
         metadata = json.loads(summary.metadata_path.read_text(encoding="utf-8"))
         assert metadata["simulated"] is True
-        assert metadata["modality"] == "imu_only"
         assert metadata["packets_received"] == summary.packets_received
 
     asyncio.run(_run())
@@ -76,14 +82,19 @@ def test_simulator_malformed_packets_warn_and_continue(
             interval_s=0.015,
             malformed_every_n=2,
             malformed_payload=b"\xAA\xBB\xCC",
-        ) as server:
-            summary = await collect_from_client(
+        ) as server, SimulatedSemgProGattServer(interval_s=0.02) as semg_server:
+            summary = await collect_dual_from_clients(
                 server,
+                semg_server,
                 output_dir=tmp_path,
-                service_uuid=DEFAULT_SERVICE_UUID,
-                char_uuid=DEFAULT_IMU_CHAR_UUID,
-                device_name=server.name,
-                device_address=server.address,
+                imu_service_uuid=DEFAULT_SERVICE_UUID,
+                imu_char_uuid=DEFAULT_IMU_CHAR_UUID,
+                semg_service_uuid=DEFAULT_SEMG_SERVICE_UUID,
+                semg_char_uuid=DEFAULT_SEMG_CHAR_UUID,
+                imu_device_name=server.name,
+                imu_device_address=server.address,
+                semg_device_name=semg_server.name,
+                semg_device_address=semg_server.address,
                 duration_s=0.14,
                 simulated=True,
             )
@@ -91,7 +102,7 @@ def test_simulator_malformed_packets_warn_and_continue(
         assert summary.packets_received >= 2
         assert summary.malformed_packets_dropped >= 2
         assert any(
-            "Dropping malformed BLE packet" in rec.message for rec in caplog.records
+            "Dropping malformed IMU packet" in rec.message for rec in caplog.records
         )
 
     asyncio.run(_run())
@@ -104,14 +115,19 @@ def test_simulator_optional_firmware_revision_is_read_only_when_exposed(
         async with SimulatedXiaoImuGattServer(
             interval_s=0.02,
             firmware_revision="0.1.0-proto",
-        ) as server:
-            summary = await collect_from_client(
+        ) as server, SimulatedSemgProGattServer(interval_s=0.02) as semg_server:
+            summary = await collect_dual_from_clients(
                 server,
+                semg_server,
                 output_dir=tmp_path,
-                service_uuid=DEFAULT_SERVICE_UUID,
-                char_uuid=DEFAULT_IMU_CHAR_UUID,
-                device_name=server.name,
-                device_address=server.address,
+                imu_service_uuid=DEFAULT_SERVICE_UUID,
+                imu_char_uuid=DEFAULT_IMU_CHAR_UUID,
+                semg_service_uuid=DEFAULT_SEMG_SERVICE_UUID,
+                semg_char_uuid=DEFAULT_SEMG_CHAR_UUID,
+                imu_device_name=server.name,
+                imu_device_address=server.address,
+                semg_device_name=semg_server.name,
+                semg_device_address=semg_server.address,
                 duration_s=0.06,
                 simulated=True,
             )
@@ -255,11 +271,16 @@ def test_collect_dual_absorbs_fragmented_semg_batched_imu_and_logs_bad_packets(
         async def stop_notify(self, _char: str) -> None:
             return None
 
-    # 3 packed IMU samples in one 36-byte notification + 1 malformed 5-byte notification
-    imu_batch = (
-        encode_imu_packet(ImuSample(10, 20, 30, 1, 2, 3))
-        + encode_imu_packet(ImuSample(40, 50, 60, 4, 5, 6))
-        + encode_imu_packet(ImuSample(70, 80, 90, 7, 8, 9))
+    # 1 framed notification with 3 samples + 1 malformed 5-byte notification
+    imu_batch = encode_imu_frame(
+        0,
+        0,
+        0,
+        (
+            ImuSample(10, 20, 30, 1, 2, 3),
+            ImuSample(40, 50, 60, 4, 5, 6),
+            ImuSample(70, 80, 90, 7, 8, 9),
+        ),
     )
     imu_client = _BurstClient(
         DEFAULT_SERVICE_UUID,
@@ -378,9 +399,12 @@ def test_collect_dual_high_rate_zero_loss(tmp_path: Path) -> None:
             for p in self._payloads:
                 self._cb(0, bytearray(p))
 
-    # 2,000 IMU samples (500 batched 4-sample 48-byte notifications)
-    single_imu = encode_imu_packet(ImuSample(100, -200, 300, 10, -20, 30))
-    imu_payloads = [single_imu * 4 for _ in range(500)]
+    # 2,000 IMU samples (500 batched 4-sample framed notifications)
+    sample = ImuSample(100, -200, 300, 10, -20, 30)
+    imu_payloads = [
+        encode_imu_frame(i, i * 4, i * 4000, (sample, sample, sample, sample))
+        for i in range(500)
+    ]
     imu_client = _HighRateClient(
         DEFAULT_SERVICE_UUID, DEFAULT_IMU_CHAR_UUID, imu_payloads, mtu=247
     )

@@ -30,6 +30,7 @@ from sawt_ble_collector.ble_client import (
     is_semg_device,
     scan_devices,
 )
+from sawt_ble_collector.pipeline import PipelineMetrics
 from sawt_ble_collector.protocol import (
     BadPacketRecord,
     DEFAULT_IMU_CHAR_UUID,
@@ -469,8 +470,13 @@ class SawtCollectorApp:
 
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title(f"Sawt PC BLE Collector")
-        self.root.minsize(920, 620)
+        self.root.title("Sawt PC BLE Collector")
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        init_w = min(1060, max(960, screen_w - 80))
+        init_h = min(840, max(720, screen_h - 100))
+        self.root.geometry(f"{init_w}x{init_h}")
+        self.root.minsize(960, min(740, screen_h - 80))
 
         self._ui_queue: queue.Queue[UiMessage] = queue.Queue()
         self._devices: list[DiscoveredDevice] = []
@@ -482,6 +488,7 @@ class SawtCollectorApp:
         self._pending_imu_sample: tuple[ImuSample, str] | None = None
         self._pending_semg_frame: tuple[SemgBt11Frame, str] | None = None
         self._pending_semg_sample: tuple[SemgSample, str] | None = None
+        self._pending_metrics: PipelineMetrics | None = None
         self._imu_rate_window: deque[tuple[int, int]] = deque()
         self._semg_rate_window: deque[tuple[int, int]] = deque()
         self._live_imu_count = 0
@@ -522,6 +529,8 @@ class SawtCollectorApp:
         self.malformed_var = tk.StringVar(value="0")
         self.imu_rate_var = tk.StringVar(value="0.0 Hz")
         self.imu_mtu_var = tk.StringVar(value="—")
+        self.imu_loss_var = tk.StringVar(value="0/0")
+        self.queue_depth_var = tk.StringVar(value="0/0")
         self.last_utc_var = tk.StringVar(value="—")
 
         self.accel_x_var = tk.StringVar(value="—")
@@ -770,6 +779,14 @@ class SawtCollectorApp:
         ttk.Label(utc_row, textvariable=self.imu_mtu_var, width=5).pack(
             side=tk.LEFT, padx=(4, 8)
         )
+        ttk.Label(utc_row, text="Loss:").pack(side=tk.LEFT)
+        ttk.Label(utc_row, textvariable=self.imu_loss_var, width=7).pack(
+            side=tk.LEFT, padx=(4, 8)
+        )
+        ttk.Label(utc_row, text="Q:").pack(side=tk.LEFT)
+        ttk.Label(utc_row, textvariable=self.queue_depth_var, width=6).pack(
+            side=tk.LEFT, padx=(4, 8)
+        )
         ttk.Label(utc_row, text="Last UTC:").pack(side=tk.LEFT)
         ttk.Label(utc_row, textvariable=self.last_utc_var).pack(
             side=tk.LEFT, padx=(4, 0)
@@ -896,7 +913,7 @@ class SawtCollectorApp:
 
         # 4. Collection Activity Log
         log_frame = ttk.LabelFrame(outer, text="4. Collection Activity Log", padding=8)
-        log_frame.pack(fill=tk.BOTH, expand=True)
+        log_frame.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
 
         log_hdr = ttk.Frame(log_frame)
         log_hdr.pack(fill=tk.X, pady=(0, 4))
@@ -909,7 +926,7 @@ class SawtCollectorApp:
         )
 
         self.log_text = scrolledtext.ScrolledText(
-            log_frame, height=10, state=tk.DISABLED, wrap=tk.WORD
+            log_frame, height=8, state=tk.DISABLED, wrap=tk.WORD
         )
         self.log_text.pack(fill=tk.BOTH, expand=True)
 
@@ -1146,11 +1163,7 @@ class SawtCollectorApp:
                     ]
                 else:
                     devices = loop.run_until_complete(
-                        scan_devices(
-                            timeout=5.0,
-                            include_all=True,
-                            hide_unnamed=True,
-                        )
+                        scan_devices(timeout=5.0, semg_service_uuid=semg_uuid)
                     )
                 self._ui_queue.put(UiMessage("scan_done", devices))
             except Exception as exc:  # noqa: BLE001
@@ -1194,6 +1207,7 @@ class SawtCollectorApp:
             self._pending_imu_sample = None
             self._pending_semg_frame = None
             self._pending_semg_sample = None
+            self._pending_metrics = None
             self._imu_rate_window.clear()
             self._semg_rate_window.clear()
             self._live_imu_count = 0
@@ -1203,6 +1217,8 @@ class SawtCollectorApp:
         self.malformed_var.set("0")
         self.imu_rate_var.set("0.0 Hz")
         self.imu_mtu_var.set("—")
+        self.imu_loss_var.set("0/0")
+        self.queue_depth_var.set("0/0")
         self.last_utc_var.set("—")
         self.semg_packets_var.set("0")
         self.semg_malformed_var.set("0")
@@ -1240,6 +1256,11 @@ class SawtCollectorApp:
 
         def _on_mtu(device: str, mtu: int | None) -> None:
             self._ui_queue.put(UiMessage("mtu", (device, mtu)))
+
+        def _on_metrics(metrics: PipelineMetrics) -> None:
+            with self._telemetry_lock:
+                self._pending_metrics = metrics
+                self._telemetry_dirty = True
 
         def _worker() -> None:
             loop = asyncio.new_event_loop()
@@ -1280,6 +1301,7 @@ class SawtCollectorApp:
                             on_semg_frame=_on_semg_frame,
                             on_bad_packet=_on_bad_packet,
                             on_mtu=_on_mtu,
+                            on_metrics=_on_metrics,
                         )
                 return await collect_dual_session(
                     imu_device_query=device_query,
@@ -1297,6 +1319,7 @@ class SawtCollectorApp:
                     on_semg_frame=_on_semg_frame,
                     on_bad_packet=_on_bad_packet,
                     on_mtu=_on_mtu,
+                    on_metrics=_on_metrics,
                 )
 
             try:
@@ -1454,10 +1477,22 @@ class SawtCollectorApp:
             self._set_controls_state(busy=False, recording=False)
             self._refresh_auto_take()
             self._append_log(
-                f"Saved {summary.packets_received} IMU (bad={summary.malformed_packets_dropped}) "
+                f"Saved {summary.packets_received} IMU (bad={summary.malformed_packets_dropped}, "
+                f"frames_lost={summary.imu_frames_lost}, skipped={summary.imu_samples_skipped}) "
                 f"+ {summary.semg_packets_received} sEMG (bad={summary.semg_malformed_packets_dropped}) "
                 f"packet(s) to {summary.session_dir} [PENDING REVIEW]"
             )
+            if (
+                summary.imu_frames_lost > 0
+                or summary.imu_samples_skipped > 0
+                or summary.imu_samples_lost_in_frames > 0
+            ):
+                self._append_log(
+                    f"WARNING: IMU LOSS DETECTED — frames_lost={summary.imu_frames_lost}, "
+                    f"samples_skipped={summary.imu_samples_skipped}, "
+                    f"samples_lost_in_frames={summary.imu_samples_lost_in_frames} "
+                    f"(queue_peak={summary.queue_peak_depth})"
+                )
 
         elif msg.kind == "error":
             self.status_var.set("Error")
@@ -1483,6 +1518,7 @@ class SawtCollectorApp:
             imu_item = self._pending_imu_sample
             semg_frame_item = self._pending_semg_frame
             semg_sample_item = self._pending_semg_sample
+            metrics_item = self._pending_metrics
             imu_count = self._live_imu_count
             semg_count = self._live_semg_count
             imu_hz = _compute_window_hz(self._imu_rate_window, now_ns)
@@ -1490,11 +1526,20 @@ class SawtCollectorApp:
             self._pending_imu_sample = None
             self._pending_semg_frame = None
             self._pending_semg_sample = None
+            self._pending_metrics = None
             self._telemetry_dirty = False
 
         if self._is_recording or dirty:
             self.imu_rate_var.set(f"{imu_hz:.1f} Hz")
             self.semg_rate_var.set(f"{semg_hz:.1f} Hz")
+
+        if metrics_item is not None:
+            self.imu_loss_var.set(
+                f"{metrics_item.imu_frames_lost}/{metrics_item.imu_samples_skipped}"
+            )
+            self.queue_depth_var.set(
+                f"{metrics_item.queue_depth}/{metrics_item.queue_peak_depth}"
+            )
 
         if not dirty:
             return
