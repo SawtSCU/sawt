@@ -31,3 +31,4 @@ Typical dev loop: `task dev` (starts Postgres + Redis in Docker, runs the API wi
 ## CI
 
 GitHub Actions (`.github/workflows/`) runs lint, tests and a build for `apps/api` and `apps/android`, each only when its own files change.
+
